@@ -8,15 +8,11 @@ export default defineConfig({
   plugins: [react()],
 
   server: {
-    // Stands in for the Worker, which nobody signs in to locally, so it names a fixed caller
+    // Stands in for the Gateway's route; the service names a fixed caller locally, in place of IAP
     proxy: {
       '/api/': {
         target: originUrl,
         rewrite: (path) => path.replace(/^\/api\//, '/impl/api/'),
-        headers: {
-          'x-codefarm-caller-subject': 'local-developer',
-          'x-codefarm-caller-email': 'developer@localhost',
-        },
       },
     },
   },
