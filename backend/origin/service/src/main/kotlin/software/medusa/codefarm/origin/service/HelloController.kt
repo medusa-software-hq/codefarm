@@ -11,5 +11,5 @@ class HelloController {
   @Get("/hello")
   @Produces(MediaType.TEXT_PLAIN)
   fun hello(request: HttpRequest<*>): String =
-      "Hello, ${request.caller?.email}, from Codefarm's origin"
+      "Hi, ${request.caller?.email}, from Codefarm's origin"
 }

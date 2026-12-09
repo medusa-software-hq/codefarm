@@ -24,7 +24,7 @@ class IapCallerFilterTest {
 
     val response = client.toBlocking().exchange(request, String::class.java)
 
-    assertEquals("Hello, person@example.com, from Codefarm's origin", response.body())
+    assertEquals("Hi, person@example.com, from Codefarm's origin", response.body())
   }
 
   @Test

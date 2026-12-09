@@ -18,7 +18,7 @@ class HelloControllerTest {
     val response =
         client.toBlocking().exchange(HttpRequest.GET<Any>("/impl/api/hello"), String::class.java)
 
-    assertEquals("Hello, developer@localhost, from Codefarm's origin", response.body())
+    assertEquals("Hi, developer@localhost, from Codefarm's origin", response.body())
     assertEquals(MediaType.TEXT_PLAIN_TYPE, response.contentType.orElse(null))
   }
 }
