@@ -15,7 +15,7 @@ task frontend:dev
 
 The frontend's dev server stands in for the Gateway, forwarding `/api/*` to the service, which names a fixed caller locally instead of reading IAP's headers.
 
-The question box asks the model the service is configured with (`codefarm.llm.*`): by default DeepSeek V4 Flash through OpenRouter. Locally, give the service an OpenRouter key before running it:
+The chat talks to the model the service is configured with (`codefarm.llm.*`): by default DeepSeek V4 Flash through OpenRouter, after a system prompt of the service's own (`codefarm.llm.system-prompt`). The service streams each answer back as it's written, one JSON object a line, and keeps no conversations: the browser keeps them, in its local storage, and sends the whole conversation each time. Locally, give the service an OpenRouter key before running it:
 
 ```sh
 export CODEFARM_LLM_API_KEY=sk-or-...

@@ -7,6 +7,15 @@ import io.micronaut.context.annotation.ConfigurationProperties
  * OpenRouter's. The key is given either directly, as locally, or as a file the cluster mounts from
  * Secret Manager, which is read again on every question, so a rotated key is picked up.
  */
+private val defaultSystemPrompt =
+    """
+    You are Codefarm, an assistant for software engineers.
+    Answer in the language of the user's latest message; if that is unclear, answer in English.
+    Be direct and concise. Format code as Markdown code blocks, naming their language.
+    """
+        .trimIndent()
+        .replace("\n", " ")
+
 @ConfigurationProperties("codefarm.llm")
 class LlmConfiguration {
   /** The API's base URL, under which `/chat/completions` is. */
@@ -20,4 +29,7 @@ class LlmConfiguration {
 
   /** A file holding the API key, e.g. one mounted from Secret Manager. */
   var apiKeyFile: String? = null
+
+  /** What the model is told before every conversation; none if blank. */
+  var systemPrompt: String? = defaultSystemPrompt
 }

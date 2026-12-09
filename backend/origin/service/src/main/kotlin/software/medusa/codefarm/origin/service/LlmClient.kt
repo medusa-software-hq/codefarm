@@ -3,6 +3,8 @@ package software.medusa.codefarm.origin.service
 import io.micronaut.serde.ObjectMapper
 import io.micronaut.serde.annotation.Serdeable
 import jakarta.inject.Singleton
+import java.io.IOException
+import java.io.InputStream
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -10,30 +12,61 @@ import java.net.http.HttpResponse
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
+import java.util.stream.Stream
 
 @Serdeable data class ChatMessage(val role: String, val content: String?)
 
-@Serdeable data class ChatCompletionRequest(val model: String, val messages: List<ChatMessage>)
+@Serdeable
+data class ChatCompletionRequest(
+    val model: String,
+    val messages: List<ChatMessage>,
+    val stream: Boolean,
+)
 
-@Serdeable data class ChatCompletionChoice(val message: ChatMessage)
+@Serdeable data class ChatCompletionDelta(val content: String?)
 
-@Serdeable data class ChatCompletionResponse(val choices: List<ChatCompletionChoice>)
+@Serdeable data class ChatCompletionChunkChoice(val delta: ChatCompletionDelta?)
+
+@Serdeable data class ChatCompletionError(val message: String?)
+
+/** One server-sent event of a streamed completion: a piece of the answer, or an error. */
+@Serdeable
+data class ChatCompletionChunk(
+    val choices: List<ChatCompletionChunkChoice>?,
+    val error: ChatCompletionError?,
+)
 
 /** The service has no API key to ask with. */
 class LlmNotConfiguredException : RuntimeException("No API key is configured")
 
 /** The API didn't answer as expected. */
-class LlmFailedException(message: String) : RuntimeException(message)
+class LlmFailedException(message: String, cause: Throwable? = null) :
+    RuntimeException(message, cause)
+
+/**
+ * An answer as the model writes it: pieces of its text, read from the API as they come. Closing it
+ * stops reading, e.g. when the caller goes away.
+ */
+class ChatReply(private val body: InputStream, val pieces: Stream<String>) : AutoCloseable {
+  override fun close() {
+    pieces.close()
+    body.close()
+  }
+}
 
 private const val okStatus = 200
 
 /** How much of a failed answer's body to log. */
 private const val loggedBodyLength = 500
 
-/** Models can take a while to think. */
+/** How long the model may think before it starts answering. */
 private val requestTimeout = Duration.ofMinutes(2)
 
-/** Asks the configured model questions through its chat completions API. */
+private const val dataPrefix = "data:"
+
+private const val doneData = "[DONE]"
+
+/** Asks the configured model through its chat completions API. */
 @Singleton
 class LlmClient(
     private val configuration: LlmConfiguration,
@@ -41,13 +74,23 @@ class LlmClient(
 ) {
   private val httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build()
 
-  /** Answers a single question, with no conversation before it. */
-  fun ask(question: String): String {
+  /**
+   * Continues a conversation of `user` and `assistant` messages, after the configured system
+   * prompt. Returns once the API has accepted the request; the answer then streams in.
+   */
+  fun chat(conversation: List<ChatMessage>): ChatReply {
     val apiKey = apiKey() ?: throw LlmNotConfiguredException()
+
+    val messages =
+        listOfNotNull(
+            configuration.systemPrompt
+                ?.takeIf { it.isNotBlank() }
+                ?.let { ChatMessage("system", it) }
+        ) + conversation
 
     val body =
         objectMapper.writeValueAsBytes(
-            ChatCompletionRequest(configuration.model, listOf(ChatMessage("user", question)))
+            ChatCompletionRequest(configuration.model, messages, stream = true)
         )
 
     val request =
@@ -55,21 +98,44 @@ class LlmClient(
             .timeout(requestTimeout)
             .header("Authorization", "Bearer $apiKey")
             .header("Content-Type", "application/json")
+            .header("Accept", "text/event-stream")
             .POST(HttpRequest.BodyPublishers.ofByteArray(body))
             .build()
 
-    val response = httpClient.send(request, HttpResponse.BodyHandlers.ofByteArray())
+    val response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream())
+    val responseBody = response.body()
 
     if (response.statusCode() != okStatus) {
-      throw LlmFailedException(
-          "The API answered ${response.statusCode()}: ${response.body().decodeToString().take(loggedBodyLength)}"
-      )
+      val text = responseBody.use { it.readNBytes(loggedBodyLength).decodeToString() }
+      throw LlmFailedException("The API answered ${response.statusCode()}: $text")
     }
 
-    val completion = objectMapper.readValue(response.body(), ChatCompletionResponse::class.java)
+    val pieces =
+        responseBody
+            .bufferedReader()
+            .lines()
+            .map { it.trim() }
+            // Other lines are blank separators, or comments to keep the connection open
+            .filter { it.startsWith(dataPrefix) }
+            .map { it.removePrefix(dataPrefix).trim() }
+            .takeWhile { it != doneData }
+            .map { pieceOf(it) }
+            .filter { it.isNotEmpty() }
 
-    return completion?.choices?.firstOrNull()?.message?.content
-        ?: throw LlmFailedException("The API's answer had no content")
+    return ChatReply(responseBody, pieces)
+  }
+
+  private fun pieceOf(data: String): String {
+    val chunk =
+        try {
+          objectMapper.readValue(data, ChatCompletionChunk::class.java)
+        } catch (exception: IOException) {
+          throw LlmFailedException("The API sent an unreadable event", exception)
+        }
+
+    chunk?.error?.let { throw LlmFailedException("The API failed mid-answer: ${it.message}") }
+
+    return chunk?.choices?.firstOrNull()?.delta?.content.orEmpty()
   }
 
   private fun apiKey(): String? {
