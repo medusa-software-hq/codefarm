@@ -36,7 +36,7 @@ private val logger = LoggerFactory.getLogger(IapCallerSource::class.java)
  * since GKE names the backend service itself.
  */
 @Singleton
-@Requires(property = callerSourceProperty, value = "iap")
+@Requires(notEnv = [localEnvironment])
 class IapCallerSource(projectNumber: String, private val processor: JWTProcessor<SecurityContext>) :
     CallerSource {
   @Inject

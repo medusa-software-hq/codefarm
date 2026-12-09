@@ -27,7 +27,7 @@ class LoggingController {
   }
 }
 
-@MicronautTest
+@MicronautTest(environments = [localEnvironment])
 class LogContextFilterTest {
   @Inject @field:Client("/") lateinit var client: HttpClient
 
@@ -56,15 +56,13 @@ class LogContextFilterTest {
     val logContext =
         logContextOf(
             HttpRequest.GET<Any>("/impl/api/logging")
-                .header("traceparent", "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01")
-                .header(callerSubjectHeader, "person")
-                .header(callerEmailHeader, "person@example.com"),
+                .header("traceparent", "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"),
         )
 
     assertEquals(
         mapOf(
             traceIdKey to "0af7651916cd43dd8448eb211c80319c",
-            callerEmailKey to "person@example.com",
+            callerEmailKey to localCaller.email,
         ),
         logContext,
     )
@@ -74,12 +72,9 @@ class LogContextFilterTest {
   fun `leaves out a malformed trace`() {
     val logContext =
         logContextOf(
-            HttpRequest.GET<Any>("/impl/api/logging")
-                .header("traceparent", "00-not-a-trace-01")
-                .header(callerSubjectHeader, "person")
-                .header(callerEmailHeader, "person@example.com"),
+            HttpRequest.GET<Any>("/impl/api/logging").header("traceparent", "00-not-a-trace-01"),
         )
 
-    assertEquals(mapOf(callerEmailKey to "person@example.com"), logContext)
+    assertEquals(mapOf(callerEmailKey to localCaller.email), logContext)
   }
 }

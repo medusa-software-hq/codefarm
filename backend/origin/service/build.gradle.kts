@@ -30,6 +30,9 @@ micronaut {
 
 application { mainClass = "software.medusa.codefarm.origin.service.MainKt" }
 
+// Locally, nobody signs in, so the service names a fixed caller
+tasks.named<JavaExec>("run") { environment("MICRONAUT_ENVIRONMENTS", "local") }
+
 jib {
   from {
     // Pinned by digest, so the same sources always give the same image

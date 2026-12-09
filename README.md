@@ -13,4 +13,4 @@ task gradle:runService
 task frontend:dev
 ```
 
-The frontend's dev server stands in for the Worker, forwarding `/api/*` to the service as a fixed caller.
+The frontend's dev server stands in for the Gateway, forwarding `/api/*` to the service, which names a fixed caller locally instead of checking IAP's token.

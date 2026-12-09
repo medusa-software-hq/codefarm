@@ -2,7 +2,7 @@ package software.medusa.codefarm.origin.service
 
 import io.micronaut.http.HttpRequest
 
-/** Who signed in, as what stands in front of the service vouches for. */
+/** Who signed in, as IAP vouches for. */
 data class Caller(val subject: String, val email: String)
 
 /** The request attribute `CallerFilter` puts the caller under. */
