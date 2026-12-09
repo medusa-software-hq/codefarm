@@ -3,7 +3,7 @@ description: Pins an artifact in codefarm-infra, through a pull request of its o
 
 inputs:
   artifact:
-    description: The artifact's name, e.g. edge-app; its pin is infra/app/artifacts/<artifact>.json
+    description: The artifact's name, e.g. service; its pin is infra/app/artifacts/<artifact>.json
     required: true
   pin:
     description: The pin's JSON
@@ -12,7 +12,7 @@ inputs:
     description: The artifact's version, a hash, shortened for the commit message
     required: true
   built:
-    description: What was built, for the pull request, e.g. "Bundle `<sha256>`"
+    description: What was built, for the pull request, e.g. "Image `<digest>`"
     required: true
   identity-provider:
     description: Codefarm's workload identity provider, which trusts the artifact builder on main

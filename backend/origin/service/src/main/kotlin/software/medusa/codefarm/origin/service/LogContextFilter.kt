@@ -11,7 +11,7 @@ const val traceIdKey = "traceId"
 
 const val callerEmailKey = "callerEmail"
 
-/** Cloud Run's trace context header, as the W3C defines it; its second field is the trace ID. */
+/** The trace context header, as the W3C defines it; its second field is the trace ID. */
 private val traceparentPattern = Regex("^[0-9a-f]{2}-([0-9a-f]{32})-[0-9a-f]{16}-[0-9a-f]{2}$")
 
 /** Names each request's trace and caller in the logs written while handling it. */
