@@ -1,6 +1,9 @@
 [versions]
 # The first line supporting JDK 25
 detekt = "2.0.0-alpha.6"
+embedded-postgres = "2.2.3"
+# The PostgreSQL the tests run, as Neon does
+embedded-postgres-binaries = "18.7.0"
 jib = "3.5.4"
 kotlin = "2.4.10"
 ksp = "2.3.12"
@@ -8,6 +11,9 @@ ktfmt = "0.27.0"
 micronaut-plugin = "5.0.2"
 
 [libraries]
+# A real PostgreSQL for the tests, run from binaries rather than a container
+embedded-postgres = { module = "io.zonky.test:embedded-postgres", version.ref = "embedded-postgres" }
+embedded-postgres-binaries-bom = { module = "io.zonky.test.postgres:embedded-postgres-binaries-bom", version.ref = "embedded-postgres-binaries" }
 kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }
 
 [plugins]

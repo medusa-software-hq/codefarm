@@ -14,9 +14,15 @@ dependencies {
   implementation("io.micronaut.reactor:micronaut-reactor")
   implementation("io.micronaut.serde:micronaut-serde-jackson")
   implementation("ch.qos.logback:logback-classic")
+  implementation("com.zaxxer:HikariCP")
+  implementation("org.flywaydb:flyway-core")
+  implementation("org.flywaydb:flyway-database-postgresql")
+  runtimeOnly("org.postgresql:postgresql")
 
   testImplementation("io.micronaut:micronaut-http-client")
   testImplementation(libs.kotlin.test)
+  testImplementation(libs.embedded.postgres)
+  testImplementation(platform(libs.embedded.postgres.binaries.bom))
 }
 
 micronaut {

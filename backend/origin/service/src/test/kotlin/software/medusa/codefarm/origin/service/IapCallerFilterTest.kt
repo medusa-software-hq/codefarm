@@ -1,5 +1,6 @@
 package software.medusa.codefarm.origin.service
 
+import io.micronaut.context.annotation.Property
 import io.micronaut.http.HttpRequest
 import io.micronaut.http.HttpStatus
 import io.micronaut.http.client.HttpClient
@@ -12,6 +13,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
 @MicronautTest
+// Answers no conversations, so it needs no database
+@Property(name = roleProperty, value = serviceRole)
 class IapCallerFilterTest {
   @Inject @field:Client("/") lateinit var client: HttpClient
 
