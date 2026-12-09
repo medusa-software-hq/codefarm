@@ -98,8 +98,8 @@ jobs:
           SOURCE_DATE_EPOCH: 0
         run: |
           gcloud auth configure-docker europe-central2-docker.pkg.dev --quiet
-          docker buildx build . --metadata-file=image.json \
-            --output="type=image,name=$IMAGES/frontend,push-by-digest=true,name-canonical=true,push=true,rewrite-timestamp=true"
+          output="type=image,name=$IMAGES/frontend,push-by-digest=true,name-canonical=true,push=true"
+          docker buildx build . --metadata-file=image.json --output="$output,rewrite-timestamp=true"
           digest=$(jq --raw-output '."containerimage.digest"' image.json)
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           echo "version=${digest#sha256:}" >> "$GITHUB_OUTPUT"
