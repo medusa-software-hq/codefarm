@@ -21,7 +21,7 @@ class LogContextFilter {
   fun addLogContext(request: HttpRequest<*>, propagatedContext: MutablePropagatedContext) {
     val traceparent = request.headers.get("traceparent")
     val traceId = traceparent?.let { traceparentPattern.matchEntire(it)?.groupValues?.get(1) }
-    val callerEmail = request.headers.get(callerEmailHeader)
+    val callerEmail = request.caller?.email
 
     val logContext = buildMap {
       traceId?.let { put(traceIdKey, it) }

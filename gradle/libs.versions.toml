@@ -6,9 +6,11 @@ kotlin = "2.4.10"
 ksp = "2.3.12"
 ktfmt = "0.27.0"
 micronaut-plugin = "5.0.2"
+nimbus-jose-jwt = "10.11"
 
 [libraries]
 kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }
+nimbus-jose-jwt = { module = "com.nimbusds:nimbus-jose-jwt", version.ref = "nimbus-jose-jwt" }
 
 [plugins]
 detekt = { id = "dev.detekt", version.ref = "detekt" }

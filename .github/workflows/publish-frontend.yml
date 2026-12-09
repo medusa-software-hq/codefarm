@@ -22,6 +22,7 @@ env:
   # Codefarm's pool, which trusts the artifact builder on main
   CODEFARM_POOL_PROVIDER: projects/76431914348/locations/global/workloadIdentityPools/github/providers/github-actions
   BASE_PROJECT: codefarm-x-07da3c
+  IMAGES: europe-central2-docker.pkg.dev/codefarm-x-07da3c/images
 
 jobs:
   # The pull requests' checks, so nothing untested is published
@@ -36,6 +37,8 @@ jobs:
 
     outputs:
       version: ${{ steps.upload.outputs.version }}
+      image-digest: ${{ steps.image.outputs.digest }}
+      image-version: ${{ steps.image.outputs.version }}
 
     defaults:
       run:
@@ -84,6 +87,24 @@ jobs:
             echo "Uploaded \`frontend\` \`$version\`" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
 
+      # For the shared cluster, which serves the files with nginx; the archive is for the Worker
+      - uses: docker/setup-buildx-action@v4.4.1
+
+      # Pushed by digest only, since tags can't be replaced and a rerun builds the image again;
+      # without timestamps, so the same files give the same image
+      - name: Build and push the image
+        id: image
+        env:
+          SOURCE_DATE_EPOCH: 0
+        run: |
+          gcloud auth configure-docker europe-central2-docker.pkg.dev --quiet
+          docker buildx build . --metadata-file=image.json \
+            --output="type=image,name=$IMAGES/frontend,push-by-digest=true,name-canonical=true,push=true,rewrite-timestamp=true"
+          digest=$(jq --raw-output '."containerimage.digest"' image.json)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "version=${digest#sha256:}" >> "$GITHUB_OUTPUT"
+          echo "Pushed \`frontend@$digest\`" | tee -a "$GITHUB_STEP_SUMMARY"
+
   write-back:
     name: Write back to codefarm-infra
     needs: publish
@@ -98,5 +119,22 @@ jobs:
           pin: '{"sha256": "${{ needs.publish.outputs.version }}"}'
           version: ${{ needs.publish.outputs.version }}
           built: Archive `${{ needs.publish.outputs.version }}`
+          identity-provider: ${{ env.CODEFARM_POOL_PROVIDER }}
+          base-project: ${{ env.BASE_PROJECT }}
+
+  write-back-image:
+    name: Write the image back to codefarm-infra
+    needs: publish
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: ./.github/actions/write-back
+        with:
+          artifact: frontend-image
+          pin: '{"image": "${{ env.IMAGES }}/frontend@${{ needs.publish.outputs.image-digest }}"}'
+          version: ${{ needs.publish.outputs.image-version }}
+          built: Image `${{ needs.publish.outputs.image-digest }}`
           identity-provider: ${{ env.CODEFARM_POOL_PROVIDER }}
           base-project: ${{ env.BASE_PROJECT }}

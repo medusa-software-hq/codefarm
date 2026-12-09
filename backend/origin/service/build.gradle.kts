@@ -13,6 +13,7 @@ dependencies {
   implementation("io.micronaut.kotlin:micronaut-kotlin-runtime")
   implementation("io.micronaut.serde:micronaut-serde-jackson")
   implementation("ch.qos.logback:logback-classic")
+  implementation(libs.nimbus.jose.jwt)
 
   testImplementation("io.micronaut:micronaut-http-client")
   testImplementation(libs.kotlin.test)
