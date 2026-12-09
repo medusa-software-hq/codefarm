@@ -3,6 +3,7 @@ package software.medusa.codefarm.origin.service
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
+import io.micronaut.context.annotation.Property
 import io.micronaut.http.HttpRequest
 import io.micronaut.http.annotation.Controller
 import io.micronaut.http.annotation.Get
@@ -28,6 +29,8 @@ class LoggingController {
 }
 
 @MicronautTest(environments = [localEnvironment])
+// Answers no conversations, so it needs no database
+@Property(name = roleProperty, value = serviceRole)
 class LogContextFilterTest {
   @Inject @field:Client("/") lateinit var client: HttpClient
 

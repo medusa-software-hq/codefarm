@@ -1,5 +1,6 @@
 package software.medusa.codefarm.origin.service
 
+import io.micronaut.context.annotation.Property
 import io.micronaut.http.HttpRequest
 import io.micronaut.http.MediaType
 import io.micronaut.http.client.HttpClient
@@ -10,6 +11,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 @MicronautTest(environments = [localEnvironment])
+// Answers no conversations, so it needs no database
+@Property(name = roleProperty, value = serviceRole)
 class HelloControllerTest {
   @Inject @field:Client("/") lateinit var client: HttpClient
 

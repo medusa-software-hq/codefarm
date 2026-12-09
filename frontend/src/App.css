@@ -140,3 +140,66 @@ button {
 .composer button {
   padding: 0.5rem 1rem;
 }
+
+.app.with-files {
+  grid-template-columns: 16rem 1fr 20rem;
+}
+
+.busy-dot {
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-right: 0.375rem;
+  border-radius: 50%;
+  background: #3b82f6;
+  vertical-align: middle;
+}
+
+.turn {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.turn:has(> .message.user) {
+  align-items: flex-end;
+}
+
+.tool-call {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.tool-call summary {
+  cursor: pointer;
+  font-family: ui-monospace, monospace;
+}
+
+.tool-call pre,
+.file pre {
+  margin: 0.375rem 0 0;
+  padding: 0.5rem;
+  border-radius: 0.375rem;
+  background: var(--hover);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 20rem;
+  overflow-y: auto;
+}
+
+.files {
+  padding: 1rem;
+  border-left: 1px solid var(--border);
+  overflow-y: auto;
+}
+
+.files h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+}
+
+.file summary {
+  cursor: pointer;
+  font-family: ui-monospace, monospace;
+  padding: 0.25rem 0;
+}
