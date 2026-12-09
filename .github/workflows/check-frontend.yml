@@ -10,7 +10,7 @@ env:
   NO_COLOR: 1
 
 jobs:
-  check-edge:
+  check-frontend:
     name: Check frontend
     runs-on: ubuntu-latest
 
