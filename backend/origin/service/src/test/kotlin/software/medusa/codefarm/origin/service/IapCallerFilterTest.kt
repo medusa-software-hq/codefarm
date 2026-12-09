@@ -10,39 +10,42 @@ import jakarta.inject.Inject
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertIs
 
 @MicronautTest
 class IapCallerFilterTest {
   @Inject @field:Client("/") lateinit var client: HttpClient
 
-  @Inject lateinit var callerSource: CallerSource
-
   @Test
-  fun `trusts IAP's token outside local development`() {
-    assertIs<IapCallerSource>(callerSource)
+  fun `greets the caller IAP names`() {
+    val request =
+        HttpRequest.GET<Any>("/impl/api/hello")
+            .header(iapUserIdHeader, "accounts.google.com:42")
+            .header(iapUserEmailHeader, "accounts.google.com:person@example.com")
+
+    val response = client.toBlocking().exchange(request, String::class.java)
+
+    assertEquals("Hello, person@example.com, from Codefarm's origin", response.body())
   }
 
   @Test
-  fun `refuses a request that only names a caller in IAP's plain headers`() {
-    val request =
-        HttpRequest.GET<Any>("/impl/api/hello")
-            .header("x-goog-authenticated-user-id", "accounts.google.com:42")
-            .header("x-goog-authenticated-user-email", "accounts.google.com:person@example.com")
-
+  fun `refuses a request IAP names no caller for`() {
     val error =
         assertFailsWith<HttpClientResponseException> {
-          client.toBlocking().exchange(request, String::class.java)
+          client.toBlocking().retrieve("/impl/api/hello")
         }
 
     assertEquals(HttpStatus.FORBIDDEN, error.status)
   }
 
   @Test
-  fun `refuses a request without IAP's token`() {
+  fun `refuses a request that names only an email`() {
+    val request =
+        HttpRequest.GET<Any>("/impl/api/hello")
+            .header(iapUserEmailHeader, "accounts.google.com:person@example.com")
+
     val error =
         assertFailsWith<HttpClientResponseException> {
-          client.toBlocking().retrieve("/impl/api/hello")
+          client.toBlocking().exchange(request, String::class.java)
         }
 
     assertEquals(HttpStatus.FORBIDDEN, error.status)
