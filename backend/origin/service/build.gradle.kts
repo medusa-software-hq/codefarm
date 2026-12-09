@@ -11,6 +11,7 @@ dependencies {
   implementation("io.micronaut:micronaut-context-propagation")
   implementation("io.micronaut:micronaut-http-server-netty")
   implementation("io.micronaut.kotlin:micronaut-kotlin-runtime")
+  implementation("io.micronaut.reactor:micronaut-reactor")
   implementation("io.micronaut.serde:micronaut-serde-jackson")
   implementation("ch.qos.logback:logback-classic")
 
