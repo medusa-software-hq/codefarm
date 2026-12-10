@@ -1,7 +1,7 @@
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
-/** Where `task gradle:runService` serves the service. */
+/** Where `task gradle:runStack` serves the service. */
 const originUrl = 'http://localhost:8080';
 
 export default defineConfig({
