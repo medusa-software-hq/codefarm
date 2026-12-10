@@ -35,7 +35,8 @@ data class CycleView(
 
 /**
  * What a task is to do: its [title], its [description], the [repositories] it works on, as
- * `owner/name`, and the [reviews] its work goes through before it's published.
+ * `owner/name`, each one listed by [RepositoryStore], and the [reviews] its work goes through
+ * before it's published.
  */
 data class TaskDraft(
     val title: String,
@@ -111,6 +112,10 @@ class CycleStore(
   fun addTask(owner: String, draft: TaskDraft): CycleResult = dataSource.transaction { connection ->
     val (cycle, state) = cycleOf(connection, owner)
     if (state != "editing") return@transaction CycleResult.WrongState(frozen)
+    val repositories =
+        listedRepositories(connection, draft.repositories).getOrElse {
+          return@transaction CycleResult.Invalid(it.message.orEmpty())
+        }
 
     val id = UUID.randomUUID()
     connection.update(
@@ -125,15 +130,21 @@ class CycleStore(
         "codefarm/task-${id.toString().take(branchIdLength)}",
         Stage.Draft.id,
     )
-    writeDraft(connection, id, draft)
+    writeDraft(connection, id, draft.copy(repositories = repositories))
     CycleResult.Done(id)
   }
 
   /** Changes a draft task of the person's cycle being edited. */
   fun editTask(owner: String, id: UUID, draft: TaskDraft): CycleResult =
       editing(owner, id) { connection ->
-        writeDraft(connection, id, draft)
-        CycleResult.Done(id)
+        listedRepositories(connection, draft.repositories)
+            .fold(
+                {
+                  writeDraft(connection, id, draft.copy(repositories = it))
+                  CycleResult.Done(id)
+                },
+                { CycleResult.Invalid(it.message.orEmpty()) },
+            )
       }
 
   /** Has a draft task of the person's cycle being edited depend on [dependsOn], of the same. */

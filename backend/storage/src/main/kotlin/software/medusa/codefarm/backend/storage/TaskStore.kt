@@ -235,7 +235,7 @@ class TaskStore(
   }
 }
 
-/** The repositories of a task, in the order its description names them. */
+/** The repositories of a task, in the order its person picked them. */
 fun repositoriesOf(connection: Connection, taskId: UUID): List<TaskRepository> =
     connection.query(
         """

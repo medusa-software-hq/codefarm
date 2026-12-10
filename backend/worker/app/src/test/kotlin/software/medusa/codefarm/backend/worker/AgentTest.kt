@@ -25,6 +25,7 @@ import software.medusa.codefarm.backend.storage.CycleStore
 import software.medusa.codefarm.backend.storage.Database
 import software.medusa.codefarm.backend.storage.JobProgress
 import software.medusa.codefarm.backend.storage.JobStore
+import software.medusa.codefarm.backend.storage.RepositoryStore
 import software.medusa.codefarm.backend.storage.Reviews
 import software.medusa.codefarm.backend.storage.TaskDraft
 import software.medusa.codefarm.backend.storage.TaskStore
@@ -65,6 +66,10 @@ class AgentTest {
   private val tasks = TaskStore(dataSource)
 
   private val cycles = CycleStore(dataSource)
+
+  init {
+    RepositoryStore(dataSource).add("acme/widget")
+  }
 
   private val jobs = JobStore(dataSource)
 
@@ -112,7 +117,7 @@ class AgentTest {
             owner,
             TaskDraft(
                 "Read",
-                "Read https://github.com/acme/widget's README",
+                "Read the README",
                 listOf("acme/widget"),
                 Reviews(ai = false, human = false),
             ),
@@ -161,7 +166,7 @@ class AgentTest {
     assertEquals("done", job.state)
     assertEquals(
         listOf(
-            "Read https://github.com/acme/widget's README",
+            "Read the README",
             null,
             "Exit code 0\nHiLeft by the first worker",
             "Read",

@@ -1,0 +1,97 @@
+package software.medusa.codefarm.backend.storage
+
+import io.micronaut.serde.annotation.Serdeable
+import java.sql.Connection
+import javax.sql.DataSource
+
+/** A repository Codefarm's tasks may work on, as `owner/name` on GitHub. */
+@Serdeable data class Repository(val name: String)
+
+/** What came of changing the list of repositories. */
+sealed interface RepositoryResult {
+  data object Done : RepositoryResult
+
+  data object NotFound : RepositoryResult
+
+  /** It can't be done, as [reason] says. */
+  data class Refused(val reason: String) : RepositoryResult
+}
+
+/**
+ * The repositories Codefarm's tasks may work on: one list for everyone, as Codefarm's one GitHub
+ * token reaches them. Each task picks the ones it works on from it.
+ */
+class RepositoryStore(private val dataSource: DataSource) {
+  /** The repositories, by name. */
+  fun list(): List<Repository> = dataSource.transaction { connection ->
+    connection.query("SELECT name FROM repositories ORDER BY lower(name)") {
+      Repository(it.getString(1))
+    }
+  }
+
+  /** Lists the repository [name], as `owner/name`, unless it's there. */
+  fun add(name: String): RepositoryResult = dataSource.transaction { connection ->
+    val added =
+        connection.update(
+            "INSERT INTO repositories (name) VALUES (?) ON CONFLICT DO NOTHING",
+            name,
+        )
+    if (added == 0) RepositoryResult.Refused("`$name` is listed already") else RepositoryResult.Done
+  }
+
+  /**
+   * Takes the repository [name] off the list, unless a task that wasn't published works on it: a
+   * published task keeps the repository it worked on, with its pull request.
+   */
+  fun remove(name: String): RepositoryResult = dataSource.transaction { connection ->
+    val listed =
+        connection
+            .query("SELECT name FROM repositories WHERE lower(name) = lower(?) FOR UPDATE", name) {
+              it.getString(1)
+            }
+            .singleOrNull() ?: return@transaction RepositoryResult.NotFound
+    val users =
+        connection.query(
+            """
+            SELECT DISTINCT t.title, t.created_at FROM tasks t
+            JOIN task_repositories r ON r.task_id = t.id
+            WHERE lower(r.repository) = lower(?) AND t.stage <> 'published'
+            ORDER BY t.created_at
+            """,
+            listed,
+        ) {
+          it.getString(1)
+        }
+    if (users.isNotEmpty()) {
+      return@transaction RepositoryResult.Refused(
+          "Tasks that weren't published work on `$listed`: " +
+              users.joinToString { "“$it”" } +
+              ". Take it off them first."
+      )
+    }
+    connection.update("DELETE FROM repositories WHERE name = ?", listed)
+    RepositoryResult.Done
+  }
+}
+
+/**
+ * The repositories listed, as each is listed, for [names], in their order, once each; or the first
+ * of [names] that isn't listed.
+ */
+internal fun listedRepositories(
+    connection: Connection,
+    names: List<String>,
+): Result<List<String>> {
+  val listed = mutableListOf<String>()
+  for (name in names) {
+    val repository =
+        connection
+            .query("SELECT name FROM repositories WHERE lower(name) = lower(?) FOR SHARE", name) {
+              it.getString(1)
+            }
+            .singleOrNull()
+            ?: return Result.failure(IllegalArgumentException("`$name` isn't a listed repository"))
+    if (repository !in listed) listed += repository
+  }
+  return Result.success(listed)
+}

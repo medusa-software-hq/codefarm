@@ -1,5 +1,6 @@
 package software.medusa.codefarm.backend.stack
 
+import io.micronaut.core.type.Argument
 import io.micronaut.http.HttpRequest
 import io.micronaut.http.HttpStatus
 import io.micronaut.http.client.HttpClient
@@ -21,6 +22,7 @@ import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.TestInstance
 import software.medusa.codefarm.backend.service.Created
 import software.medusa.codefarm.backend.storage.CycleView
+import software.medusa.codefarm.backend.storage.Repository
 import software.medusa.codefarm.backend.storage.TaskRepository
 import software.medusa.codefarm.backend.storage.TaskView
 import software.medusa.codefarm.backend.storage.TestDatabase
@@ -31,7 +33,7 @@ import software.medusa.codefarm.backend.worker.OpenedPullRequest
 import software.medusa.codefarm.backend.worker.textAnswer
 import software.medusa.codefarm.backend.worker.toolCallAnswer
 
-private const val description = "Greet in https://github.com/acme/widget\nThanks"
+private const val description = "Greet the world\nThanks"
 
 /**
  * The service and the worker, as the cluster runs them, on a database of their own, with tasks'
@@ -103,7 +105,8 @@ class TasksTest {
                     HttpRequest.POST(
                         "/impl/api/cycle/tasks",
                         mapOf(
-                            "description" to lead + description.replace("acme/widget", repository)
+                            "description" to lead + description,
+                            "repositories" to listOf(repository),
                         ) + reviews.associateWith { true },
                     ),
                     Created::class.java,
@@ -130,6 +133,7 @@ class TasksTest {
   private fun newRepository(): String {
     val repository = "acme/widget-${UUID.randomUUID().toString().take(8)}"
     codeHost.create(repository, mapOf("README.md" to "Widget\n"))
+    post("/impl/api/repositories", mapOf("name" to repository))
     return repository
   }
 
@@ -191,7 +195,7 @@ class TasksTest {
 
     val task = awaitRun(id)
 
-    assertEquals("Greet in https://github.com/$repository", task.title)
+    assertEquals("Greet the world", task.title)
     assertEquals("published", task.stage)
     assertEquals(
         listOf("work" to "done", "publish" to "done"),
@@ -199,7 +203,7 @@ class TasksTest {
     )
     assertEquals(
         listOf(
-            description.replace("acme/widget", repository),
+            description,
             null,
             "Exit code 0\nWidget\nHello\n",
             null,
@@ -291,7 +295,7 @@ class TasksTest {
 
     // The reviewer was told the task and the work, and saw it against the default branch
     val firstReview = task.jobs[1].messages
-    assertContains(firstReview.first().content.orEmpty(), "Greet in https://github.com/$repository")
+    assertContains(firstReview.first().content.orEmpty(), description)
     assertContains(firstReview.first().content.orEmpty(), "Says Hello")
     assertContains(firstReview[2].content.orEmpty(), "README.md | 1 +")
     assertEquals(
@@ -416,7 +420,7 @@ class TasksTest {
     val repository = newRepository()
     val id = add(repository = repository)
     post("/impl/api/cycle/run")
-    val form = mapOf("description" to "Again in https://github.com/$repository")
+    val form = mapOf("description" to "Again", "repositories" to listOf(repository))
 
     val frozen =
         assertFailsWith<HttpClientResponseException> {
@@ -434,7 +438,7 @@ class TasksTest {
     assertEquals("draft", get(id).stage)
 
     blocking.exchange<Any, Any>(HttpRequest.PUT("/impl/api/tasks/$id", form))
-    assertEquals("Again in https://github.com/$repository", get(id).description)
+    assertEquals("Again", get(id).description)
     assertEquals(listOf(repository), get(id).repositories.map { it.name })
 
     // Run again: it carries on its log, told of the change, rather than starting it over
@@ -444,7 +448,7 @@ class TasksTest {
     assertEquals(2, task.jobs.size)
     assertEquals(
         listOf(
-            "The task changed, it now reads:\n\nAgain in https://github.com/$repository",
+            "The task changed, it now reads:\n\nAgain",
             "Done",
         ),
         task.jobs.last().messages.map { it.content },
@@ -550,13 +554,78 @@ class TasksTest {
   }
 
   @Test
-  fun `refuses a task that names no repository`() {
-    val exception =
-        assertFailsWith<HttpClientResponseException> {
-          post("/impl/api/cycle/tasks", mapOf("description" to "Fix the bug"))
-        }
+  fun `refuses a task that picks no repository, or one that isn't listed`() {
+    for (repositories in listOf(emptyList(), listOf("acme/unlisted"))) {
+      val exception =
+          assertFailsWith<HttpClientResponseException> {
+            post(
+                "/impl/api/cycle/tasks",
+                mapOf("description" to "Fix the bug", "repositories" to repositories),
+            )
+          }
 
-    assertEquals(HttpStatus.BAD_REQUEST, exception.status)
-    assertNotNull(exception.response)
+      assertEquals(HttpStatus.BAD_REQUEST, exception.status)
+      assertNotNull(exception.response)
+    }
+    assertTrue(cycle().tasks.isEmpty())
+  }
+
+  @Test
+  fun `lists repositories, once each, and takes off those no unpublished task works on`() {
+    val repository = newRepository()
+    val listed = repositories()
+    assertTrue(repository in listed)
+    assertEquals(listed.sortedBy { it.lowercase() }, listed)
+
+    val again =
+        assertFailsWith<HttpClientResponseException> {
+          post("/impl/api/repositories", mapOf("name" to repository.uppercase()))
+        }
+    assertEquals(HttpStatus.CONFLICT, again.status)
+    val unnamed =
+        assertFailsWith<HttpClientResponseException> {
+          post("/impl/api/repositories", mapOf("name" to "https://github.com/$repository"))
+        }
+    assertEquals(HttpStatus.BAD_REQUEST, unnamed.status)
+
+    // A task picks it as it's written in any case, and works on it as it's listed
+    val id =
+        assertNotNull(
+            blocking
+                .retrieve(
+                    HttpRequest.POST(
+                        "/impl/api/cycle/tasks",
+                        mapOf(
+                            "description" to "Greet",
+                            "repositories" to listOf(repository.uppercase()),
+                        ),
+                    ),
+                    Created::class.java,
+                )
+                .id
+        )
+    assertEquals(listOf(repository), get(id).repositories.map { it.name })
+
+    val used = assertFailsWith<HttpClientResponseException> { removeRepository(repository) }
+    assertEquals(HttpStatus.CONFLICT, used.status)
+    assertTrue(repository in repositories())
+
+    blocking.exchange<Any, Any>(HttpRequest.DELETE<Any>("/impl/api/tasks/$id"))
+    removeRepository(repository)
+    assertTrue(repository !in repositories())
+    val gone = assertFailsWith<HttpClientResponseException> { removeRepository(repository) }
+    assertEquals(HttpStatus.NOT_FOUND, gone.status)
+  }
+
+  private fun repositories(): List<String> =
+      blocking
+          .retrieve(
+              HttpRequest.GET<Any>("/impl/api/repositories"),
+              Argument.listOf(Repository::class.java),
+          )
+          .map { it.name }
+
+  private fun removeRepository(name: String) {
+    blocking.exchange<Any, Any>(HttpRequest.DELETE<Any>("/impl/api/repositories/$name"))
   }
 }

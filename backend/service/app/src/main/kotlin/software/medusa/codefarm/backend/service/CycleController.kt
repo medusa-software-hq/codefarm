@@ -20,13 +20,14 @@ import software.medusa.codefarm.backend.storage.TaskDraft
 
 /**
  * A draft task, as the person writes it: its title, named after its description's first line if
- * it's left blank, what to do, linking the repositories it works on, and the reviews its work goes
- * through before it's published.
+ * it's left blank, what to do, the listed repositories it works on, as `owner/name`, and the
+ * reviews its work goes through before it's published.
  */
 @Serdeable
 data class TaskForm(
     val title: String = "",
     val description: String,
+    val repositories: List<String> = emptyList(),
     val aiReview: Boolean = false,
     val humanReview: Boolean = false,
 )
@@ -39,36 +40,20 @@ private const val titleLength = 60
 /** The most repositories a task may work on. */
 private const val maxRepositories = 5
 
-/** A repository on GitHub, as linked to: `github.com/<owner>/<name>`. */
-private val repositoryLinkPattern =
-    Regex("""github\.com/([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)/([A-Za-z0-9._-]+)""")
-
 /** [title], or failing that the first line of [description], within a title's length. */
 private fun titleOf(title: String, description: String): String {
   val line = title.trim().ifEmpty { description.trim().lineSequence().first() }
   return if (line.length > titleLength) "${line.take(titleLength)}…" else line
 }
 
-/**
- * The repositories a description links to, as `owner/name`, in the order it first does. Until
- * Codefarm knows projects, this is how a task names what it works on.
- */
-fun repositoriesIn(description: String): List<String> =
-    repositoryLinkPattern
-        .findAll(description)
-        .map { "${it.groupValues[1]}/${it.groupValues[2].removeSuffix(".git").trimEnd('.')}" }
-        .distinctBy { it.lowercase() }
-        .toList()
-
 /** The draft a form describes, or what's wrong with it. */
 private fun draftOf(form: TaskForm): Result<TaskDraft> {
   val description = form.description.trim()
-  val repositories = repositoriesIn(description)
+  val repositories = form.repositories.map { it.trim() }.distinctBy { it.lowercase() }
   val problem =
       problemWith(description)
           ?: when {
-            repositories.isEmpty() ->
-                "Link the repositories to work on, like https://github.com/owner/name"
+            repositories.isEmpty() -> "Pick the repositories it works on"
             repositories.size > maxRepositories ->
                 "A task may work on at most $maxRepositories repositories"
             else -> null

@@ -1,17 +1,30 @@
 package software.medusa.codefarm.backend.service
 
 import kotlin.test.Test
-import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class RepositoriesTest {
   @Test
-  fun `reads the repositories a description links to, once each, in order`() {
-    val description =
-        """
-        Fix https://github.com/acme/widget.git's build, as https://github.com/acme/tools does.
-        See https://github.com/Acme/Widget/pull/3, and not src/main or acme/other.
-        """
+  fun `takes a repository named as owner and name`() {
+    for (name in listOf("acme/widget", "Acme-Labs/widget.js", "a/.github", "acme/my_repo-2")) {
+      assertTrue(isRepositoryName(name), name)
+    }
+  }
 
-    assertEquals(listOf("acme/widget", "acme/tools"), repositoriesIn(description))
+  @Test
+  fun `refuses anything else`() {
+    for (name in
+        listOf(
+            "widget",
+            "https://github.com/acme/widget",
+            "acme/widget/pull/3",
+            "-acme/widget",
+            "acme/..",
+            "acme/",
+            "acme/wid get",
+        )) {
+      assertFalse(isRepositoryName(name), name)
+    }
   }
 }

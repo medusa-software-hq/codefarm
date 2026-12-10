@@ -2,16 +2,20 @@ import './App.css';
 import { useCallback, useEffect, useState } from 'react';
 import {
   type Cycle,
+  type ListedRepository,
   type Task,
   type TaskForm,
+  addRepository,
   addTask,
   approve,
   cancel,
   deleteTask,
   editTask,
   getCycle,
+  getRepositories,
   getTask,
   nextCycle,
+  removeRepository,
   retry,
   runCycle,
   sendFeedback,
@@ -19,6 +23,7 @@ import {
   stopCycle,
 } from './api.ts';
 import { type Dependency, Graph } from './Graph.tsx';
+import { Repositories } from './Repositories.tsx';
 import { TaskEditor } from './TaskEditor.tsx';
 import { TaskRun } from './TaskRun.tsx';
 
@@ -30,8 +35,15 @@ const taskInterval = 1000;
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/** What's open in the side panel: a task of the cycle, a new task being written, or nothing. */
-type Selection = { readonly kind: 'task'; readonly id: string } | { readonly kind: 'new' } | null;
+/**
+ * What's open in the side panel: a task of the cycle, a new task being written, the repositories
+ * tasks may work on, or nothing.
+ */
+type Selection =
+  | { readonly kind: 'task'; readonly id: string }
+  | { readonly kind: 'new' }
+  | { readonly kind: 'repositories' }
+  | null;
 
 const cycleLabels = { editing: 'Editing', running: 'Running', done: 'Done' } as const;
 
@@ -44,6 +56,7 @@ export function App() {
   const [cycle, setCycle] = useState<Cycle | null>(null);
   const [selection, setSelection] = useState<Selection>(null);
   const [task, setTask] = useState<Task | null>(null);
+  const [repositories, setRepositories] = useState<readonly ListedRepository[]>([]);
   // Bumped as a draft is saved, to read the form again from what was saved
   const [revision, setRevision] = useState(0);
   const [failure, setFailure] = useState<string | null>(null);
@@ -68,9 +81,18 @@ export function App() {
     }
   }, []);
 
+  const refreshRepositories = useCallback(async () => {
+    try {
+      setRepositories(await getRepositories());
+    } catch (error) {
+      setFailure(messageOf(error));
+    }
+  }, []);
+
   useEffect(() => {
     void refreshCycle();
-  }, [refreshCycle]);
+    void refreshRepositories();
+  }, [refreshCycle, refreshRepositories]);
 
   // Opens the task selected
   useEffect(() => {
@@ -159,6 +181,31 @@ export function App() {
       }
     });
 
+  /** Lists a repository, answering whether it was. */
+  const listRepository = async (name: string) => {
+    setFailure(null);
+    try {
+      await addRepository(name);
+      return true;
+    } catch (error) {
+      setFailure(messageOf(error));
+      return false;
+    } finally {
+      await refreshRepositories();
+    }
+  };
+
+  const unlistRepository = (name: string) =>
+    void (async () => {
+      setFailure(null);
+      try {
+        await removeRepository(name);
+      } catch (error) {
+        setFailure(messageOf(error));
+      }
+      await refreshRepositories();
+    })();
+
   const published = cycle?.tasks.filter((node) => node.stage === 'published').length ?? 0;
 
   return (
@@ -176,6 +223,9 @@ export function App() {
           </>
         )}
         <span className="spacer" />
+        <button type="button" onClick={() => setSelection({ kind: 'repositories' })}>
+          Repositories
+        </button>
         {cycle?.state === 'editing' && (
           <>
             <button type="button" onClick={() => setSelection({ kind: 'new' })}>
@@ -242,11 +292,18 @@ export function App() {
             >
               ×
             </button>
-            {selection.kind === 'new' ? (
+            {selection.kind === 'repositories' ? (
+              <Repositories
+                repositories={repositories}
+                onAdd={listRepository}
+                onRemove={unlistRepository}
+              />
+            ) : selection.kind === 'new' ? (
               <TaskEditor
                 key="new"
                 task={null}
                 tasks={cycle?.tasks ?? []}
+                repositories={repositories}
                 onSave={save}
                 onDelete={() => setSelection(null)}
                 onDependOn={() => undefined}
@@ -257,6 +314,7 @@ export function App() {
                 key={`${task.id}:${revision}`}
                 task={task}
                 tasks={cycle.tasks}
+                repositories={repositories}
                 onSave={save}
                 onDelete={() =>
                   void act(async () => {
