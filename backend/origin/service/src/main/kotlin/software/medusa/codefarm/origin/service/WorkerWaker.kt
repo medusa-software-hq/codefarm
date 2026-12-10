@@ -1,12 +1,12 @@
 package software.medusa.codefarm.origin.service
 
-import jakarta.inject.Provider
 import jakarta.inject.Singleton
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
+import java.util.Optional
 import org.slf4j.LoggerFactory
 
 private val logger = LoggerFactory.getLogger(WorkerWaker::class.java)
@@ -23,13 +23,13 @@ private val wakeTimeout = Duration.ofSeconds(5)
 @Singleton
 class WorkerWaker(
     private val configuration: WorkerConfiguration,
-    private val localWorker: Provider<Worker>,
-    @param:io.micronaut.context.annotation.Value("\${$roleProperty}") private val role: String,
+    /** The worker in this process, unless it runs only the service. */
+    private val localWorker: Optional<Worker>,
 ) {
   private val httpClient = HttpClient.newBuilder().connectTimeout(wakeTimeout).build()
 
   fun wake() {
-    if (role != serviceRole) {
+    if (localWorker.isPresent) {
       localWorker.get().wake()
       return
     }
