@@ -70,7 +70,13 @@ class Agent(
       tools.prepare()
       step(job, null)
 
-      val context = contextOf(task)
+      val conflicted = tools.conflicted()
+      val context =
+          contextOf(task) +
+              conflicted.joinToString("") {
+                " Merging their work into `$it` conflicted: resolve the conflicts and commit the " +
+                    "merge before anything else."
+              }
       val instructions = listOf(if (job.kind == "review") reviewPrompt else workPrompt, context)
       if (job.kind == "review" && progress.messages(job).isEmpty()) {
         save(job, ChatMessage("user", reviewBrief(task)))

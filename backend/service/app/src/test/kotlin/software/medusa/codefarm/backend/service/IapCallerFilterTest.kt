@@ -4,6 +4,7 @@ import io.micronaut.http.HttpRequest
 import io.micronaut.http.HttpStatus
 import io.micronaut.http.client.exceptions.HttpClientResponseException
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import org.junit.jupiter.api.AfterAll
@@ -21,21 +22,21 @@ class IapCallerFilterTest {
   @Test
   fun `lets through the caller IAP names`() {
     val request =
-        HttpRequest.GET<Any>("/impl/api/tasks")
+        HttpRequest.GET<Any>("/impl/api/cycle")
             .header(iapUserIdHeader, "accounts.google.com:42")
             .header(iapUserEmailHeader, "accounts.google.com:person@example.com")
 
     val response = client.toBlocking().exchange(request, String::class.java)
 
     assertEquals(HttpStatus.OK, response.status)
-    assertEquals("[]", response.body())
+    assertContains(response.body().orEmpty(), "\"tasks\":[]")
   }
 
   @Test
   fun `refuses a request IAP names no caller for`() {
     val error =
         assertFailsWith<HttpClientResponseException> {
-          client.toBlocking().retrieve("/impl/api/tasks")
+          client.toBlocking().retrieve("/impl/api/cycle")
         }
 
     assertEquals(HttpStatus.FORBIDDEN, error.status)
@@ -44,7 +45,7 @@ class IapCallerFilterTest {
   @Test
   fun `refuses a request that names only an email`() {
     val request =
-        HttpRequest.GET<Any>("/impl/api/tasks")
+        HttpRequest.GET<Any>("/impl/api/cycle")
             .header(iapUserEmailHeader, "accounts.google.com:person@example.com")
 
     val error =

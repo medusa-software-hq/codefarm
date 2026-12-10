@@ -6,18 +6,6 @@ import java.sql.Connection
 import java.util.UUID
 import javax.sql.DataSource
 
-@Serdeable
-data class TaskSummary(
-    val id: UUID,
-    val title: String,
-    /** When it last changed, in milliseconds since the epoch. */
-    val updatedAt: Long,
-    /** What it's doing, as [TaskView.stage] says. */
-    val stage: String,
-    /** How its latest job went: as [JobView.state] says. */
-    val state: String?,
-)
-
 /** A job of a task, with its log. */
 // With its lists even when they're empty
 @Serdeable
@@ -70,7 +58,8 @@ data class TaskView(
     /** Whether its person reviews its work before it's published, after any AI review. */
     val humanReview: Boolean,
     /**
-     * `waiting`, `work`, `ai_review`, `human_review`, `publish` or `published`, as [Stage] says.
+     * `draft`, `waiting`, `work`, `ai_review`, `human_review`, `publish` or `published`, as [Stage]
+     * says.
      */
     val stage: String,
     val repositories: List<TaskRepository>,
@@ -86,43 +75,13 @@ data class TaskView(
 const val activeStates = "('queued', 'running')"
 
 /**
- * A task to create: its [title] and [description], the [repositories] it works on, the [reviews]
- * its work goes through before it's published, and the tasks it [dependsOn].
+ * Keeps the people's tasks as they run, each seen only by whoever created it: what each did, and
+ * what its person asks of it. [CycleStore] edits the graph they're in, and runs it.
  */
-data class TaskDraft(
-    val title: String,
-    val description: String,
-    val repositories: List<String>,
-    val reviews: Reviews,
-    val dependsOn: List<UUID>,
-)
-
-/** Keeps the people's tasks, each seen only by whoever created it. */
 class TaskStore(
     private val dataSource: DataSource,
     private val messageRows: MessageRows = MessageRows(),
 ) {
-  fun tasks(owner: String): List<TaskSummary> =
-      dataSource.connection.use { connection ->
-        connection.query(
-            """
-            SELECT t.id, t.title, t.updated_at, t.stage,
-              (SELECT j.state FROM jobs j WHERE j.task_id = t.id ORDER BY j.id DESC LIMIT 1)
-                AS state
-            FROM tasks t WHERE t.owner = ? ORDER BY t.updated_at DESC
-            """,
-            owner,
-        ) {
-          TaskSummary(
-              it.getObject("id", UUID::class.java),
-              it.getString("title"),
-              it.getTimestamp("updated_at").time,
-              it.getString("stage"),
-              it.getString("state"),
-          )
-        }
-      }
-
   fun task(owner: String, id: UUID): TaskView? = dataSource.snapshot { connection ->
     val task =
         connection
@@ -178,67 +137,16 @@ class TaskStore(
     )
   }
 
-  /**
-   * Creates a task as [draft] says, submitting to a branch of its own. Once the tasks it depends on
-   * are published, which they may be already, a job of its agent's work starts it, whose log starts
-   * with its description. Answers null, creating nothing, if the owner has no task it depends on.
-   */
-  fun create(owner: String, draft: TaskDraft): UUID? =
-      try {
-        dataSource.transaction { connection -> insert(connection, owner, draft) }
-      } catch (_: MissingDependencyException) {
-        null
-      }
-
-  private fun insert(connection: Connection, owner: String, draft: TaskDraft): UUID {
-    val id = UUID.randomUUID()
-    connection.update(
-        """
-        INSERT INTO tasks (id, owner, title, description, branch, ai_review, human_review, stage)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        id,
-        owner,
-        draft.title,
-        draft.description,
-        "codefarm/task-${id.toString().take(branchIdLength)}",
-        draft.reviews.ai,
-        draft.reviews.human,
-        Stage.Waiting.id,
-    )
-    draft.repositories.forEachIndexed { position, repository ->
-      connection.update(
-          "INSERT INTO task_repositories (task_id, position, repository) VALUES (?, ?, ?)",
-          id,
-          position,
-          repository,
-      )
-    }
-    for (dependency in draft.dependsOn.distinct()) {
-      val added =
-          connection.update(
-              """
-              INSERT INTO task_dependencies (task_id, depends_on)
-              SELECT ?, id FROM tasks WHERE id = ? AND owner = ?
-              """,
-              id,
-              dependency,
-              owner,
-          )
-      // Rolls back what was written
-      if (added == 0) throw MissingDependencyException()
-    }
-    if (isUnblocked(connection, id)) start(connection, id, messageRows)
-    return id
-  }
-
   /** What came of asking to move a task on. */
   enum class QueueResult {
     Queued,
     NotFound,
     /** A job of the task is running. */
     Busy,
-    /** The task isn't at a stage the ask fits, e.g. approving work nobody asked to review. */
+    /**
+     * The task isn't at a stage the ask fits, e.g. approving work nobody asked to review, or its
+     * cycle isn't running.
+     */
     WrongStage,
   }
 
@@ -285,15 +193,10 @@ class TaskStore(
         ) > 0
       }
 
-  /** Deletes a task, starting the tasks that waited only for it. */
-  fun delete(owner: String, id: UUID): Boolean = dataSource.transaction { connection ->
-    val dependents = dependentsOf(connection, id)
-    val deleted = connection.update("DELETE FROM tasks WHERE id = ? AND owner = ?", id, owner) > 0
-    if (deleted) startUnblocked(connection, dependents, messageRows)
-    deleted
-  }
-
-  /** Moves a task that isn't running on with [block], given its stage. */
+  /**
+   * Moves a task that isn't running on with [block], given its stage, if its cycle runs or ran: a
+   * cycle that's done runs again.
+   */
   private fun moveOn(
       owner: String,
       id: UUID,
@@ -313,15 +216,24 @@ class TaskStore(
             .isNotEmpty()
     if (busy) return@transaction QueueResult.Busy
 
-    block(connection, stage)
+    val cycle =
+        connection
+            .query(
+                "SELECT c.id, c.state FROM cycles c JOIN tasks t ON t.cycle_id = c.id WHERE t.id = ?",
+                id,
+            ) {
+              it.getObject("id", UUID::class.java) to it.getString("state")
+            }
+            .single()
+    if (cycle.second == "editing" || stage == Stage.Draft) return@transaction QueueResult.WrongStage
+
+    block(connection, stage).also {
+      if (it == QueueResult.Queued) {
+        connection.update("UPDATE cycles SET state = 'running' WHERE id = ?", cycle.first)
+      }
+    }
   }
 }
-
-/** A task depends on one its owner has no such task as. */
-private class MissingDependencyException : RuntimeException()
-
-/** How much of the task's ID names its branch: enough to tell a person's tasks apart. */
-private const val branchIdLength = 8
 
 /** The repositories of a task, in the order its description names them. */
 fun repositoriesOf(connection: Connection, taskId: UUID): List<TaskRepository> =
