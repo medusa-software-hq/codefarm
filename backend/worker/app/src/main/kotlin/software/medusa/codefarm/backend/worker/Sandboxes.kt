@@ -4,7 +4,6 @@ import java.nio.file.Path
 import java.security.SecureRandom
 import java.time.Duration
 import java.util.Base64
-import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
@@ -55,11 +54,11 @@ private const val tokenBytes = 32
 
 private val random = SecureRandom()
 
-/** Sandboxes are named after their tasks. */
-private fun sandboxName(taskId: UUID) = "task-$taskId"
+/** Sandboxes are named after their jobs. */
+private fun sandboxName(jobId: Long) = "job-$jobId"
 
 /**
- * The tasks' sandboxes this worker talks to, by the tokens their daemons dial in with. A task's
+ * The jobs' sandboxes this worker talks to, by the tokens their daemons dial in with. A job's
  * sandbox outlives a worker that stops, so the next one carries on in it.
  */
 class Sandboxes(private val provider: SandboxProvider) {
@@ -69,11 +68,11 @@ class Sandboxes(private val provider: SandboxProvider) {
   fun channelOf(token: String): Channel? = channels[token]
 
   /**
-   * Opens the task's sandbox, starting it unless it's running, and waits for its daemon to dial in.
+   * Opens the job's sandbox, starting it unless it's running, and waits for its daemon to dial in.
    * Closing it forgets it, but leaves it running; [delete] deletes it.
    */
-  fun open(taskId: UUID, cancellation: Cancellation): Sandbox {
-    val name = sandboxName(taskId)
+  fun open(jobId: Long, cancellation: Cancellation): Sandbox {
+    val name = sandboxName(jobId)
     val token =
         provider.tokenOf(name)
             ?: Base64.getUrlEncoder()
@@ -100,7 +99,7 @@ class Sandboxes(private val provider: SandboxProvider) {
     return sandbox
   }
 
-  fun delete(taskId: UUID) = provider.delete(sandboxName(taskId))
+  fun delete(jobId: Long) = provider.delete(sandboxName(jobId))
 }
 
 /** What passes between the worker and one sandbox's daemon. */
@@ -124,7 +123,7 @@ class Channel {
 
 private val commandIds = AtomicLong()
 
-/** A task's sandbox, which the agent's tools work in through its daemon. */
+/** A job's sandbox, which the agent's tools work in through its daemon. */
 class Sandbox(
     private val channel: Channel,
     private val cancellation: Cancellation,

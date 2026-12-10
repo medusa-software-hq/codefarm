@@ -87,13 +87,12 @@ class LlmClient(
   private val httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build()
 
   /**
-   * Continues a conversation after the configured system prompt and the [context] of this one,
-   * letting the model call [tools]. Streams the answer, passing each piece of its text to [onText]
-   * as it's written, and returns the whole answer. [cancellation] stops it, by closing the stream
-   * being read.
+   * Continues a conversation after its [instructions], each a system message, letting the model
+   * call [tools]. Streams the answer, passing each piece of its text to [onText] as it's written,
+   * and returns the whole answer. [cancellation] stops it, by closing the stream being read.
    */
   fun complete(
-      context: String,
+      instructions: List<String>,
       conversation: List<ChatMessage>,
       tools: List<ToolDefinition>,
       cancellation: Cancellation,
@@ -101,11 +100,7 @@ class LlmClient(
   ): Completion {
     val apiKey = apiKey() ?: throw LlmNotConfiguredException()
 
-    val messages =
-        listOfNotNull(
-            settings.systemPrompt.takeIf { it.isNotBlank() }?.let { ChatMessage("system", it) },
-            context.takeIf { it.isNotBlank() }?.let { ChatMessage("system", it) },
-        ) + conversation
+    val messages = instructions.map { ChatMessage("system", it) } + conversation
 
     val body =
         objectMapper.writeValueAsBytes(

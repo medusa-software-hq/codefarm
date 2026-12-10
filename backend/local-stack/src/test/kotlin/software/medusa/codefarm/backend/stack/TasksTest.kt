@@ -51,7 +51,6 @@ class TasksTest {
                   apiKey = { "test-key" },
                   baseUrl = llm.baseUrl,
                   model = "test/model",
-                  systemPrompt = "Be brief.",
               ),
           codeHost = codeHost.codeHost,
       )
@@ -72,15 +71,16 @@ class TasksTest {
   private val blocking
     get() = client.toBlocking()
 
-  /** Creates a task working on a fresh `acme/widget`. */
-  private fun create(): UUID {
+  /** Creates a task working on a fresh `acme/widget`, reviewed as [reviews] says. */
+  private fun create(vararg reviews: String): UUID {
     val repository = "acme/widget-${UUID.randomUUID().toString().take(8)}"
     codeHost.create(repository, mapOf("README.md" to "Widget\n"))
     return blocking
         .retrieve(
             HttpRequest.POST(
                 "/impl/api/tasks",
-                mapOf("description" to description.replace("acme/widget", repository)),
+                mapOf("description" to description.replace("acme/widget", repository)) +
+                    reviews.associateWith { true },
             ),
             Created::class.java,
         )
@@ -94,69 +94,85 @@ class TasksTest {
     blocking.exchange<Any, Any>(HttpRequest.POST(path, body))
   }
 
-  /** Reads the task until its run is over. */
+  /** Reads the task until none of its jobs runs. */
   private fun awaitRun(id: UUID): TaskView {
     repeat(400) {
       val task = get(id)
-      if (task.job?.state !in setOf("queued", "running")) return task
+      if (task.jobs.none { it.state in setOf("queued", "running") }) return task
       Thread.sleep(50)
     }
     fail("The run took too long")
   }
 
-  @Test
-  fun `runs a task in its sandbox, and publishes its work`() {
-    val id = create()
-    val repository = get(id).repositories.single().name
-    val branch = get(id).branch
-
+  /** Has the agent commit a line to the README of [repository], and submit it. */
+  private fun queueWork(repository: String, line: String, call: String = "call-$line") {
     llm.answers +=
         toolCallAnswer(
-            "call-1",
+            "$call-run",
             "run",
-            """{"command":"echo Hello >> README.md && git commit -qam Greet && cat README.md",""" +
+            """{"command":"echo $line >> README.md && git commit -qam $line && cat README.md",""" +
                 """"directory":"$repository"}""",
         )
     llm.answers +=
         toolCallAnswer(
-            "call-2",
-            "publish",
-            """{"repository":"$repository","title":"Greet","description":"Says hello"}""",
+            "$call-submit",
+            "submit",
+            """{"repository":"$repository","title":"Greet","description":"Says $line"}""",
         )
-    llm.answers += textAnswer("Publ", "ished")
+    llm.answers += textAnswer("Submitted")
+  }
+
+  @Test
+  fun `runs a task in its sandbox, and publishes the work it submits`() {
+    val id = create()
+    val repository = get(id).repositories.single().name
+    val branch = get(id).branch
+
+    queueWork(repository, "Hello")
 
     val task = awaitRun(id)
 
     assertEquals("Greet in https://github.com/$repository", task.title)
-    assertEquals("done", task.job?.state)
+    assertEquals("published", task.stage)
+    assertEquals(
+        listOf("work" to "done", "publish" to "done"),
+        task.jobs.map { it.kind to it.state },
+    )
     assertEquals(
         listOf(
             description.replace("acme/widget", repository),
             null,
             "Exit code 0\nWidget\nHello\n",
             null,
-            "Published to `$branch`: https://example.com/$repository/pull/1",
-            "Published",
+            "Submitted to `$branch`.",
+            "Submitted",
         ),
-        task.messages.map { it.content },
+        task.jobs.first().messages.map { it.content },
     )
     assertEquals(
-        listOf(TaskRepository(repository, "https://example.com/$repository/pull/1")),
+        listOf(
+            TaskRepository(
+                repository,
+                "Greet",
+                "Says Hello",
+                "https://example.com/$repository/pull/1",
+            )
+        ),
         task.repositories,
     )
 
-    // Published as the task's branch, from which a pull request was opened to the default one
+    // Pushed to the task's branch, from which a pull request was opened to the default one
     assertEquals("Widget\nHello\n", codeHost.fileOf(repository, branch, "README.md"))
     assertEquals("Widget\n", codeHost.fileOf(repository, "main", "README.md"))
     assertEquals(
-        OpenedPullRequest(repository, branch, "main", "Greet", "Says hello"),
+        OpenedPullRequest(repository, branch, "main", "Greet", "Says Hello"),
         codeHost.pullRequests.last(),
     )
 
     val request = llm.requests.first()
     assertContains(request, "\"model\":\"test/model\"")
-    assertContains(request, """"name":"publish"""")
-    assertContains(request, """{"role":"system","content":"Be brief."}""")
+    assertContains(request, """"name":"submit"""")
+    assertContains(request, """{"role":"system","content":"You are Codefarm,""")
     assertContains(request, "on the branch `$branch`")
 
     val summaries =
@@ -164,44 +180,117 @@ class TasksTest {
             HttpRequest.GET<Any>("/impl/api/tasks"),
             Argument.listOf(TaskSummary::class.java),
         )
-    assertTrue(summaries.any { it.id == id && it.state == "done" })
+    assertTrue(summaries.any { it.id == id && it.stage == "published" && it.state == "done" })
   }
 
   @Test
-  fun `runs a task again with feedback, from its published branch`() {
+  fun `runs a task again with feedback, from its submitted branch`() {
     val id = create()
     val repository = get(id).repositories.single().name
-
-    llm.answers +=
-        toolCallAnswer(
-            "call-1",
-            "run",
-            """{"command":"echo Hello >> README.md && git commit -qam Greet","directory":"$repository"}""",
-        )
-    llm.answers +=
-        toolCallAnswer(
-            "call-2",
-            "publish",
-            """{"repository":"$repository","title":"Greet","description":"Says hello"}""",
-        )
-    llm.answers += textAnswer("Published")
+    queueWork(repository, "Hello")
     awaitRun(id)
 
-    // A new sandbox, which brings in what was published
-    llm.answers += toolCallAnswer("call-3", "read_file", """{"path":"$repository/README.md"}""")
-    llm.answers += textAnswer("Read")
-    post("/impl/api/tasks/$id/feedback", mapOf("content" to "Read it back"))
+    // A new sandbox, which brings in what was submitted, and updates the pull request
+    queueWork(repository, "Again")
+    post("/impl/api/tasks/$id/feedback", mapOf("content" to "Greet again"))
 
     val task = awaitRun(id)
-    assertEquals("done", task.job?.state)
+    assertEquals("published", task.stage)
     assertEquals(
-        listOf("Read it back", null, "Widget\nHello\n", "Read"),
-        task.messages.drop(6).map { it.content },
+        listOf("Greet again", null, "Exit code 0\nWidget\nHello\nAgain\n"),
+        task.jobs[2].messages.take(3).map { it.content },
     )
+    assertEquals(
+        "https://example.com/$repository/pull/1",
+        task.repositories.single().pullRequestUrl,
+    )
+    assertEquals("Says Again", codeHost.pullRequests.last().body)
   }
 
   @Test
-  fun `tells the agent what it can't publish`() {
+  fun `has an AI review the work, sending it back until it approves`() {
+    val id = create("aiReview")
+    val repository = get(id).repositories.single().name
+
+    queueWork(repository, "Hello")
+    llm.answers +=
+        toolCallAnswer(
+            "review-1-diff",
+            "run",
+            """{"command":"git diff --stat origin/HEAD...HEAD","directory":"$repository"}""",
+        )
+    llm.answers +=
+        toolCallAnswer("review-1-verdict", "request_changes", """{"feedback":"Say bye too"}""")
+    queueWork(repository, "Bye")
+    llm.answers += toolCallAnswer("review-2-verdict", "approve", """{"summary":"Fine"}""")
+
+    val task = awaitRun(id)
+    assertEquals("published", task.stage)
+    assertEquals(
+        listOf("work", "review", "work", "review", "publish"),
+        task.jobs.map { it.kind },
+    )
+    assertTrue(task.jobs.all { it.state == "done" })
+    assertEquals(listOf(null, false, null, true, null), task.jobs.map { it.approved })
+
+    // The reviewer was told the task and the work, and saw it against the default branch
+    val firstReview = task.jobs[1].messages
+    assertContains(firstReview.first().content.orEmpty(), "Greet in https://github.com/$repository")
+    assertContains(firstReview.first().content.orEmpty(), "Says Hello")
+    assertContains(firstReview[2].content.orEmpty(), "README.md | 1 +")
+    assertEquals(
+        "The AI review asked for changes:\n\nSay bye too",
+        task.jobs[2].messages.first().content,
+    )
+    // The second review is told the feedback, and the agent's next run carries on its own log
+    assertContains(task.jobs[3].messages.first().content.orEmpty(), "Say bye too")
+    assertTrue(llm.requests.toList()[4].contains("Says Hello"))
+    assertEquals("Says Bye", codeHost.pullRequests.last().body)
+  }
+
+  @Test
+  fun `waits for the person's review, then publishes`() {
+    val id = create("humanReview")
+    val repository = get(id).repositories.single().name
+
+    queueWork(repository, "Hello")
+    val waiting = awaitRun(id)
+    assertEquals("human_review", waiting.stage)
+    assertNull(waiting.repositories.single().pullRequestUrl)
+    assertTrue(codeHost.pullRequests.none { it.repository == repository })
+
+    // Feedback sends it back to the agent, and it waits again
+    queueWork(repository, "Bye")
+    post("/impl/api/tasks/$id/feedback", mapOf("content" to "Say bye too"))
+    assertEquals("human_review", awaitRun(id).stage)
+
+    post("/impl/api/tasks/$id/approve")
+    val task = awaitRun(id)
+    assertEquals("published", task.stage)
+    assertEquals(listOf("work", "work", "publish"), task.jobs.map { it.kind })
+    assertEquals(
+        "https://example.com/$repository/pull/1",
+        task.repositories.single().pullRequestUrl,
+    )
+
+    // There's nothing to approve once it's published
+    val exception =
+        assertFailsWith<HttpClientResponseException> { post("/impl/api/tasks/$id/approve") }
+    assertEquals(HttpStatus.CONFLICT, exception.status)
+  }
+
+  @Test
+  fun `waits for feedback when the agent submits nothing`() {
+    val id = create()
+    llm.answers += textAnswer("Which greeting?")
+
+    val task = awaitRun(id)
+    assertEquals("work", task.stage)
+    assertEquals(listOf("work" to "done"), task.jobs.map { it.kind to it.state })
+  }
+
+  @Test
+  fun `tells the agent what it can't submit`() {
     val id = create()
     val repository = get(id).repositories.single().name
 
@@ -214,15 +303,16 @@ class TasksTest {
     llm.answers +=
         toolCallAnswer(
             "call-2",
-            "publish",
+            "submit",
             """{"repository":"$repository","title":"Greet","description":"Says hello"}""",
         )
     llm.answers +=
         toolCallAnswer(
             "call-3",
-            "publish",
+            "submit",
             """{"repository":"acme/other","title":"Greet","description":"Says hello"}""",
         )
+    llm.answers += toolCallAnswer("call-4", "approve", """{"summary":"Fine"}""")
     llm.answers += textAnswer("Gave up")
 
     val task = awaitRun(id)
@@ -230,10 +320,12 @@ class TasksTest {
         listOf(
             "Error: Commit or discard these changes first:\n M README.md\n",
             "Error: The task works on `$repository`, not `acme/other`",
+            "Error: There's no tool named `approve`",
         ),
-        task.messages.filter { it.role == "tool" }.drop(1).map { it.content },
+        task.jobs.single().messages.filter { it.role == "tool" }.drop(1).map { it.content },
     )
-    assertNull(task.repositories.single().pullRequestUrl)
+    assertEquals("work", task.stage)
+    assertNull(task.repositories.single().title)
   }
 
   @Test
@@ -251,8 +343,8 @@ class TasksTest {
     llm.gate.countDown()
 
     val task = awaitRun(id)
-    assertEquals("cancelled", task.job?.state)
-    assertEquals(1, task.messages.size)
+    assertEquals("cancelled", task.jobs.single().state)
+    assertEquals(1, task.jobs.single().messages.size)
   }
 
   @Test
@@ -260,15 +352,15 @@ class TasksTest {
     llm.status = 500
     val id = create()
 
-    val failed = awaitRun(id)
-    assertEquals("failed", failed.job?.state)
-    assertEquals("Asking the model failed", failed.job?.error)
+    val failed = awaitRun(id).jobs.single()
+    assertEquals("failed", failed.state)
+    assertEquals("Asking the model failed", failed.error)
 
     llm.status = 200
     llm.answers += textAnswer("Done")
     post("/impl/api/tasks/$id/retry")
 
-    assertEquals("Done", awaitRun(id).messages.last().content)
+    assertEquals("Done", awaitRun(id).jobs.last().messages.last().content)
   }
 
   @Test

@@ -14,40 +14,66 @@ export type Message = {
 
 export type JobState = 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
 
+/**
+ * What a task is doing: its agent works on it, an AI or the person reviews the work it submitted,
+ * or the work is being published, or was.
+ */
+export type Stage = 'work' | 'ai_review' | 'human_review' | 'publish' | 'published';
+
 export type TaskSummary = {
   readonly id: string;
   readonly title: string;
   /** When it last changed, in milliseconds since the epoch. */
   readonly updatedAt: number;
-  /** How its latest run went. */
+  readonly stage: Stage;
+  /** How its latest job went. */
   readonly state?: JobState | null;
 };
 
-/** How the latest run of a task is going. */
+/** A job of a task: a run of its agent, a review by an AI, or publishing it. */
 export type Job = {
+  readonly kind: 'work' | 'review' | 'publish';
   readonly state: JobState;
   /** What the agent is writing. */
   readonly partial?: string;
   /** What the worker is doing besides asking the model, e.g. starting the sandbox. */
   readonly step?: string;
   readonly error?: string;
+  /** What a review concluded: whether it approved the work, or asked for changes. */
+  readonly approved?: boolean | null;
+  /** Its log: what started it, and what its agent did. */
+  readonly messages: readonly Message[];
 };
 
-/** A repository the task works on, as `owner/name` on GitHub, and its pull request, once opened. */
-export type Repository = { readonly name: string; readonly pullRequestUrl?: string | null };
+/**
+ * A repository the task works on, as `owner/name` on GitHub, what the agent submitted there, to be
+ * published with its title and description, and its pull request, once published.
+ */
+export type Repository = {
+  readonly name: string;
+  readonly title?: string | null;
+  readonly description?: string | null;
+  readonly pullRequestUrl?: string | null;
+};
 
 export type Task = {
   readonly id: string;
   readonly title: string;
   readonly description: string;
-  /** The branch the task publishes to, in each of its repositories. */
+  /** The branch the task's work is submitted to, in each of its repositories. */
   readonly branch: string;
+  /** Whether an AI reviews its work before it's published. */
+  readonly aiReview: boolean;
+  /** Whether the person reviews its work before it's published, after any AI review. */
+  readonly humanReview: boolean;
+  readonly stage: Stage;
   readonly repositories: readonly Repository[];
-  /** The agent's log: the description, any feedback, and what the agent did. */
-  readonly messages: readonly Message[];
-  /** Its latest run. */
-  readonly job: Job | null;
+  /** Its jobs, in order. */
+  readonly jobs: readonly Job[];
 };
+
+/** The reviews a new task's work goes through before it's published. */
+export type Reviews = { readonly aiReview: boolean; readonly humanReview: boolean };
 
 export const isRunning = (state: JobState | null | undefined) =>
   state === 'queued' || state === 'running';
@@ -87,14 +113,18 @@ export const listTasks = () => call<TaskSummary[]>('GET', '');
 export const getTask = (id: string) => call<Task>('GET', `/${id}`);
 
 /** Creates a task, working on the repositories its description links to, and runs it. */
-export const createTask = async (description: string) =>
-  (await call<{ id: string }>('POST', '', { description })).id;
+export const createTask = async (description: string, reviews: Reviews) =>
+  (await call<{ id: string }>('POST', '', { description, ...reviews })).id;
 
-/** Runs the task again, with feedback on what it did. */
+/** Has the task's agent work on it again, with feedback on what it did. */
 export const sendFeedback = (id: string, content: string) =>
   call<void>('POST', `/${id}/feedback`, { content });
 
+/** Does the task's stage again, e.g. after its job failed. */
 export const retry = (id: string) => call<void>('POST', `/${id}/retry`);
+
+/** Approves the work submitted on a task waiting for the person's review, to publish it. */
+export const approve = (id: string) => call<void>('POST', `/${id}/approve`);
 
 export const cancel = (id: string) => call<void>('POST', `/${id}/cancel`);
 

@@ -4,16 +4,22 @@ import java.time.Duration
 import java.util.UUID
 import javax.sql.DataSource
 
-/** A job the worker holds, under its [claim]. */
-data class ClaimedJob(val id: Long, val taskId: UUID, val claim: UUID, val attempts: Int)
-
-/** What the worker needs to know of the task a job runs. */
-data class TaskToRun(val branch: String, val repositories: List<TaskRepository>)
+/**
+ * A job the worker holds, under its [claim]: of [kind] `work`, where the agent works on its task,
+ * `review`, where an AI reviews the work submitted, or `publish`, where the worker publishes it.
+ */
+data class ClaimedJob(
+    val id: Long,
+    val taskId: UUID,
+    val kind: String,
+    val claim: UUID,
+    val attempts: Int,
+)
 
 /**
  * The jobs that run tasks, as the worker sees them: it claims one, renews its lease while running
- * it, and saves the agent's steps only while it still holds it, so a worker that lost a job can't
- * write to it.
+ * it, and ends it or gives it back, only while it still holds it, so a worker that lost a job can't
+ * write to it. [JobProgress] saves what it does meanwhile.
  */
 class JobStore(
     private val dataSource: DataSource,
@@ -36,7 +42,7 @@ class JobStore(
                   WHERE state = 'queued' OR (state = 'running' AND lease_until < now())
                   ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED
                 )
-                RETURNING id, task_id, attempts
+                RETURNING id, task_id, kind, attempts
                 """,
                 claim,
                 lease.toMillis(),
@@ -44,6 +50,7 @@ class JobStore(
               ClaimedJob(
                   it.getLong("id"),
                   it.getObject("task_id", UUID::class.java),
+                  it.getString("kind"),
                   claim,
                   it.getInt("attempts"),
               )
@@ -65,27 +72,6 @@ class JobStore(
         ) > 0
       }
 
-  fun task(job: ClaimedJob): TaskToRun =
-      dataSource.connection.use { connection ->
-        val branch =
-            connection
-                .query("SELECT branch FROM tasks WHERE id = ?", job.taskId) { it.getString(1) }
-                .single()
-        TaskToRun(branch, repositoriesOf(connection, job.taskId))
-      }
-
-  /** Records the pull request a task's work in [repository] was published as. */
-  fun setPullRequest(job: ClaimedJob, repository: String, url: String) {
-    dataSource.connection.use { connection ->
-      connection.update(
-          "UPDATE task_repositories SET pull_request_url = ? WHERE task_id = ? AND repository = ?",
-          url,
-          job.taskId,
-          repository,
-      )
-    }
-  }
-
   /**
    * Whether the job is over, e.g. as the person stopped it or deleted its task, rather than given
    * back or taken over by another worker, which carries on with it.
@@ -97,76 +83,25 @@ class JobStore(
             .isEmpty()
       }
 
-  fun messages(job: ClaimedJob): List<ChatMessage> =
-      dataSource.connection.use { messageRows.of(it, job.taskId) }
-
-  /** Saves what the agent said or a tool answered, if the worker still holds the job. */
-  fun append(job: ClaimedJob, message: ChatMessage, lease: Duration): Boolean =
-      dataSource.transaction { connection ->
-        val held =
-            connection.update(
-                """
-                UPDATE jobs SET partial = NULL, lease_until = now() + ? * interval '1 millisecond',
-                  updated_at = now()
-                WHERE id = ? AND claim = ? AND state = 'running'
-                """,
-                lease.toMillis(),
-                job.id,
-                job.claim,
-            ) > 0
-        if (held) messageRows.insert(connection, job.taskId, message)
-        held
-      }
-
-  /** Saves the answer as it's being written, if the worker still holds the job. */
-  fun setPartial(job: ClaimedJob, partial: String, lease: Duration): Boolean =
-      dataSource.connection.use { connection ->
-        connection.update(
-            """
-            UPDATE jobs SET partial = ?, lease_until = now() + ? * interval '1 millisecond',
-              updated_at = now()
-            WHERE id = ? AND claim = ? AND state = 'running'
-            """,
-            partial,
-            lease.toMillis(),
-            job.id,
-            job.claim,
-        ) > 0
-      }
-
   /**
-   * Saves what the worker is doing besides asking the model, or clears it with null, if the worker
-   * still holds the job.
+   * Ends a job the worker holds, as `done` or `failed`. A job that's done moves its task on, e.g.
+   * from its agent's submitted work to its review.
    */
-  fun setStep(job: ClaimedJob, step: String?, lease: Duration): Boolean =
-      dataSource.connection.use { connection ->
-        connection.update(
-            """
-            UPDATE jobs SET step = ?, lease_until = now() + ? * interval '1 millisecond',
-              updated_at = now()
-            WHERE id = ? AND claim = ? AND state = 'running'
-            """,
-            step,
-            lease.toMillis(),
-            job.id,
-            job.claim,
-        ) > 0
-      }
-
-  /** Ends a job the worker holds, as `done` or `failed`. */
   fun finish(job: ClaimedJob, state: String, error: String? = null) {
-    dataSource.connection.use { connection ->
-      connection.update(
-          """
-          UPDATE jobs SET state = ?, error = ?, partial = NULL, step = NULL, lease_until = NULL,
-            updated_at = now()
-          WHERE id = ? AND claim = ? AND state = 'running'
-          """,
-          state,
-          error,
-          job.id,
-          job.claim,
-      )
+    dataSource.transaction { connection ->
+      val held =
+          connection.update(
+              """
+              UPDATE jobs SET state = ?, error = ?, partial = NULL, step = NULL, lease_until = NULL,
+                updated_at = now()
+              WHERE id = ? AND claim = ? AND state = 'running'
+              """,
+              state,
+              error,
+              job.id,
+              job.claim,
+          ) > 0
+      if (held && state == "done") onDone(connection, job.id, messageRows)
     }
   }
 
