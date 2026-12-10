@@ -28,6 +28,8 @@ export type Job = {
   readonly state: JobState;
   /** What the agent is writing. */
   readonly partial?: string;
+  /** What the worker is doing besides asking the model, e.g. starting the sandbox. */
+  readonly step?: string;
   readonly error?: string;
 };
 

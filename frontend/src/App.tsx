@@ -1,6 +1,7 @@
 import './App.css';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  type Job,
   type JobState,
   type Message,
   type Task,
@@ -181,11 +182,7 @@ export function App() {
             <TaskHeader task={active} />
             <Log
               messages={active.messages}
-              partial={
-                active.job !== null && isRunning(active.job.state)
-                  ? (active.job.partial ?? '')
-                  : null
-              }
+              job={active.job !== null && isRunning(active.job.state) ? active.job : null}
             />
             {active.job?.state === 'failed' && (
               <p className="failure">{active.job.error ?? 'The run failed.'}</p>
@@ -251,26 +248,39 @@ function describe(call: ToolCall): string {
   return `${call.function.name}(${call.function.arguments})`;
 }
 
+/** What a run is doing while the agent isn't writing or calling a tool. */
+function status(job: Job): string {
+  if (job.state === 'queued') {
+    return 'Waiting for a worker…';
+  }
+  return job.step === undefined ? 'Thinking…' : `${job.step}…`;
+}
+
 /** What the agent did: the description and feedback, what it said, and the tools it called. */
 function Log({
   messages,
-  partial,
+  job,
 }: {
   readonly messages: readonly Message[];
-  /** What the agent is writing, or null if it isn't running. */
-  readonly partial: string | null;
+  /** The run, if one is going. */
+  readonly job: Job | null;
 }) {
   const end = useRef<HTMLDivElement>(null);
 
   // Follows the run as it goes
   useEffect(() => {
     end.current?.scrollIntoView({ block: 'end' });
-  }, [messages, partial]);
+  }, [messages, job]);
 
   const results = new Map(
     messages
       .filter((message) => message.role === 'tool')
       .map((message) => [message.tool_call_id, message.content ?? '']),
+  );
+
+  // Whether the last call of a tool is still running
+  const running = messages.some((message) =>
+    message.tool_calls?.some((call) => !results.has(call.id)),
   );
 
   return (
@@ -293,11 +303,12 @@ function Log({
           </div>
         ),
       )}
-      {partial !== null &&
-        (partial === '' ? (
-          <div className="message assistant muted">Working…</div>
+      {job !== null &&
+        (job.partial !== undefined && job.partial !== '' ? (
+          <div className="message assistant">{job.partial}</div>
         ) : (
-          <div className="message assistant">{partial}</div>
+          // A tool that's running shows as such
+          !running && <div className="message assistant muted">{status(job)}</div>
         ))}
       <div ref={end} />
     </div>

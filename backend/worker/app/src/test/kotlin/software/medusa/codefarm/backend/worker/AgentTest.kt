@@ -101,6 +101,7 @@ class AgentTest {
   @Test
   fun `carries on with a job whose worker stopped, from its last saved step, in its sandbox`() {
     val id = create()
+    val started = provider.started
 
     // The first worker saves the model's call of a tool, then stops before running it, leaving
     // the sandbox running
@@ -146,11 +147,36 @@ class AgentTest {
     assertEquals(1, llm.requests.size)
 
     // One sandbox served both workers, and went once the job was over
-    assertEquals(1, provider.started)
+    assertEquals(started + 1, provider.started)
     assertTrue(provider.running.isEmpty())
 
     // Nobody else sees it
     assertNull(tasks.task("someone else", id))
+  }
+
+  @Test
+  fun `shows what it's doing before the agent starts`() {
+    val id = create()
+    val job = assertNotNull(jobs.claim(longLease))
+
+    assertTrue(jobs.setStep(job, "Starting the sandbox", longLease))
+    assertEquals("Starting the sandbox", tasks.task("someone", id)?.job?.step)
+
+    val steps = mutableListOf<String>()
+    sandboxes.open(id, Cancellation()).use { sandbox ->
+      Tools(job, jobs.task(job), sandbox, codeHost.codeHost, jobs, onStep = { steps += it })
+          .prepare()
+    }
+    assertEquals(listOf("Cloning acme/widget"), steps)
+
+    llm.answers += textAnswer("Done")
+    agent.run(job, Cancellation())
+
+    // Nothing's left to show once it's over
+    val task = assertNotNull(tasks.task("someone", id))
+    assertEquals("done", task.job?.state)
+    assertNull(task.job?.step)
+    assertTrue(provider.running.isEmpty())
   }
 
   @Test

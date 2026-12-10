@@ -124,6 +124,8 @@ class Tools(
     private val sandbox: Sandbox,
     private val codeHost: CodeHost,
     private val jobStore: JobStore,
+    /** Tells the person what's being done, before the agent starts. */
+    private val onStep: (String) -> Unit = {},
     private val objectMapper: ObjectMapper = ObjectMapper.getDefault(),
 ) {
   /**
@@ -136,6 +138,7 @@ class Tools(
       val present = sandbox.run("test -d ${shellQuoted("$repository/.git")}", timeout = stepTimeout)
       if (present.exitCode == 0) continue
 
+      onStep("Cloning $repository")
       val bundle = Files.createTempFile("codefarm-", ".bundle")
       try {
         val branch = codeHost.bundle(repository, task.branch, bundle)
