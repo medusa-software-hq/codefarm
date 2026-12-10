@@ -40,8 +40,8 @@ class RepositoryStore(private val dataSource: DataSource) {
   }
 
   /**
-   * Takes the repository [name] off the list, unless a task that wasn't published works on it, in
-   * a cycle that isn't past: a published task, or one left unfinished in a past cycle, keeps the
+   * Takes the repository [name] off the list, unless a task that wasn't published works on it, in a
+   * cycle that isn't past: a published task, or one left unfinished in a past cycle, keeps the
    * repository it worked on, with its pull request.
    */
   fun remove(name: String): RepositoryResult = dataSource.transaction { connection ->
