@@ -6,7 +6,7 @@ import java.io.IOException
 import java.nio.file.Files
 import java.time.Duration
 import software.medusa.codefarm.backend.storage.ClaimedJob
-import software.medusa.codefarm.backend.storage.JobStore
+import software.medusa.codefarm.backend.storage.JobProgress
 import software.medusa.codefarm.backend.storage.TaskToRun
 import software.medusa.codefarm.backend.storage.ToolCall
 
@@ -54,84 +54,110 @@ class ToolException(message: String) : RuntimeException(message)
 /** Quotes [text] for Bash, as one word. */
 fun shellQuoted(text: String) = "'${text.replace("'", "'\\''")}'"
 
-/** What the model may call, described for it. */
-val toolDefinitions =
-    listOf(
-        ToolDefinition(
-            ToolFunction(
-                "run",
-                "Runs a command with Bash in the sandbox, answering its exit code and the end of " +
-                    "what it printed. Kills it after ${commandTimeout.toMinutes()} minutes. " +
-                    "Use it to explore, build, test and commit.",
-                parameters(
-                    listOf("command" to property("string", "The command")),
-                    listOf(
-                        "directory" to
-                            property(
-                                "string",
-                                "Where to run it, relative to the workspace, like `owner/name`; " +
-                                    "the workspace itself if left out",
-                            )
-                    ),
+private val runTool =
+    ToolDefinition(
+        ToolFunction(
+            "run",
+            "Runs a command with Bash in the sandbox, answering its exit code and the end of " +
+                "what it printed. Kills it after ${commandTimeout.toMinutes()} minutes. " +
+                "Use it to explore, build, test and commit.",
+            parameters(
+                listOf("command" to property("string", "The command")),
+                listOf(
+                    "directory" to
+                        property(
+                            "string",
+                            "Where to run it, relative to the workspace, like `owner/name`; " +
+                                "the workspace itself if left out",
+                        )
                 ),
-            )
-        ),
-        ToolDefinition(
-            ToolFunction(
-                "read_file",
-                "Reads a file in the sandbox.",
-                parameters(listOf(pathProperty)),
-            )
-        ),
-        ToolDefinition(
-            ToolFunction(
-                "write_file",
-                "Writes a file in the sandbox, and the folders it's in, replacing it if it exists.",
-                parameters(
-                    listOf(
-                        pathProperty,
-                        "content" to property("string", "The file's whole content"),
-                    )
-                ),
-            )
-        ),
-        ToolDefinition(
-            ToolFunction(
-                "publish",
-                "Publishes the commit checked out in a repository: pushes it to the task's " +
-                    "branch, replacing what was there, and opens a pull request from that branch " +
-                    "unless one is open. Commit everything first. Call it again to publish later " +
-                    "commits to the same pull request.",
-                parameters(
-                    listOf(
-                        "repository" to property("string", "The repository, like `owner/name`"),
-                        "title" to property("string", "The pull request's title"),
-                        "description" to
-                            property("string", "The pull request's description, in Markdown"),
-                    )
-                ),
-            )
-        ),
+            ),
+        )
     )
 
+private val readFileTool =
+    ToolDefinition(
+        ToolFunction("read_file", "Reads a file in the sandbox.", parameters(listOf(pathProperty)))
+    )
+
+private val writeFileTool =
+    ToolDefinition(
+        ToolFunction(
+            "write_file",
+            "Writes a file in the sandbox, and the folders it's in, replacing it if it exists.",
+            parameters(
+                listOf(pathProperty, "content" to property("string", "The file's whole content"))
+            ),
+        )
+    )
+
+private val submitTool =
+    ToolDefinition(
+        ToolFunction(
+            "submit",
+            "Submits the commit checked out in a repository as the task's work there: pushes it " +
+                "to the task's branch, replacing what was there. Commit everything first. Once " +
+                "the run ends, the work is reviewed if the task asks for it, then published as a " +
+                "pull request with this title and description. Call it again to submit later " +
+                "commits.",
+            parameters(
+                listOf(
+                    "repository" to property("string", "The repository, like `owner/name`"),
+                    "title" to property("string", "The pull request's title"),
+                    "description" to
+                        property("string", "The pull request's description, in Markdown"),
+                )
+            ),
+        )
+    )
+
+private val approveTool =
+    ToolDefinition(
+        ToolFunction(
+            "approve",
+            "Approves the work, to be published. Ends the review.",
+            parameters(listOf("summary" to property("string", "What you checked, briefly"))),
+        )
+    )
+
+private val requestChangesTool =
+    ToolDefinition(
+        ToolFunction(
+            "request_changes",
+            "Sends the work back to the agent, to change as you say. Ends the review.",
+            parameters(
+                listOf("feedback" to property("string", "What must change, and why, in Markdown"))
+            ),
+        )
+    )
+
+/** What the model may call in a job of [kind], described for it. */
+fun toolDefinitionsFor(kind: String): List<ToolDefinition> =
+    when (kind) {
+      "work" -> listOf(runTool, readFileTool, writeFileTool, submitTool)
+      "review" -> listOf(runTool, readFileTool, approveTool, requestChangesTool)
+      else -> error("A job of kind `$kind` runs no agent")
+    }
+
 /**
- * What the agent can do on a run of a task, besides answering: work in the task's [sandbox], and
- * publish what it committed there, which the worker does with its own access to the [codeHost].
+ * What the agent can do in a job, besides answering: work in the job's [sandbox], and, working on
+ * the task, submit what it committed there, which the worker pushes with its own access to the
+ * [codeHost], or, reviewing it, conclude the review.
  */
 class Tools(
     private val job: ClaimedJob,
     private val task: TaskToRun,
     private val sandbox: Sandbox,
     private val codeHost: CodeHost,
-    private val jobStore: JobStore,
+    private val progress: JobProgress,
     /** Tells the person what's being done, before the agent starts. */
     private val onStep: (String) -> Unit = {},
     private val objectMapper: ObjectMapper = ObjectMapper.getDefault(),
 ) {
   /**
    * Brings each of the task's repositories into the sandbox, at `owner/name`, unless it's there,
-   * e.g. as the last worker left it: at the task's branch if it was published, or the default
-   * branch, with the task's branch checked out.
+   * e.g. as the last worker left it: at the task's branch if work was submitted there, or the
+   * default branch, which `origin/HEAD` names, with the task's branch checked out.
    */
   fun prepare() {
     for (repository in task.repositories.map { it.name }) {
@@ -141,16 +167,19 @@ class Tools(
       onStep("Cloning $repository")
       val bundle = Files.createTempFile("codefarm-", ".bundle")
       try {
-        val branch = codeHost.bundle(repository, task.branch, bundle)
+        val bundled = codeHost.bundle(repository, task.branch, bundle)
+        val start = if (bundled.hasBranch) task.branch else bundled.defaultBranch
         val inSandbox = "$transferDirectory/${repository.replace('/', '-')}.bundle"
         sandbox.copyIn(bundle, inSandbox)
         val cloned =
             sandbox.run(
                 listOf(
-                        "git clone --quiet --branch ${shellQuoted(branch)} " +
+                        "git clone --quiet --branch ${shellQuoted(start)} " +
                             "${shellQuoted(inSandbox)} ${shellQuoted(repository)}",
                         "git -C ${shellQuoted(repository)} checkout --quiet -B " +
                             shellQuoted(task.branch),
+                        "git -C ${shellQuoted(repository)} symbolic-ref refs/remotes/origin/HEAD " +
+                            shellQuoted("refs/remotes/origin/${bundled.defaultBranch}"),
                         // Commits are Codefarm's: it publishes them, crediting whoever asked
                         "git -C ${shellQuoted(repository)} config user.name Codefarm",
                         "git -C ${shellQuoted(repository)} config user.email $commitEmail",
@@ -174,17 +203,22 @@ class Tools(
   /** Runs a call of a tool, answering with what the model is told back. */
   fun call(call: ToolCall): String =
       try {
+        if (toolDefinitionsFor(job.kind).none { it.function.name == call.function.name }) {
+          throw ToolException("There's no tool named `${call.function.name}`")
+        }
         val arguments = argumentsOf(call)
         when (call.function.name) {
           "run" -> run(stringIn(arguments, "command"), optionalStringIn(arguments, "directory"))
           "read_file" -> sandbox.readFile(stringIn(arguments, "path"))
           "write_file" -> writeFile(stringIn(arguments, "path"), stringIn(arguments, "content"))
-          "publish" ->
-              publish(
+          "submit" ->
+              submit(
                   stringIn(arguments, "repository"),
                   stringIn(arguments, "title"),
                   stringIn(arguments, "description"),
               )
+          "approve" -> conclude(approved = true, stringIn(arguments, "summary"))
+          "request_changes" -> conclude(approved = false, stringIn(arguments, "feedback"))
           else -> throw ToolException("There's no tool named `${call.function.name}`")
         }
       } catch (exception: ToolException) {
@@ -210,7 +244,7 @@ class Tools(
     return "Wrote `$path`."
   }
 
-  private fun publish(repository: String, title: String, description: String): String {
+  private fun submit(repository: String, title: String, description: String): String {
     if (task.repositories.none { it.name == repository }) {
       throw ToolException(
           "The task works on ${task.repositories.joinToString { "`${it.name}`" }}, " +
@@ -237,12 +271,17 @@ class Tools(
     val bundle = Files.createTempFile("codefarm-", ".bundle")
     try {
       sandbox.copyOut(inSandbox, bundle)
-      val url = codeHost.publish(repository, bundle, task.branch, title, description)
-      jobStore.setPullRequest(job, repository, url)
-      return "Published to `${task.branch}`: $url"
+      codeHost.push(repository, bundle, task.branch)
+      if (!progress.setSubmitted(job, repository, title, description)) throw CancelledException()
+      return "Submitted to `${task.branch}`."
     } finally {
       Files.deleteIfExists(bundle)
     }
+  }
+
+  private fun conclude(approved: Boolean, text: String): String {
+    if (!progress.setVerdict(job, approved, text)) throw CancelledException()
+    return if (approved) "Approved." else "Sent back to the agent."
   }
 
   private fun argumentsOf(call: ToolCall): Map<String, Any?> =

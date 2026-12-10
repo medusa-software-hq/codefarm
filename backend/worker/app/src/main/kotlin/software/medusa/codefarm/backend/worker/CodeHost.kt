@@ -26,9 +26,12 @@ import org.eclipse.jgit.transport.UsernamePasswordCredentialsProvider
 class CodeHostException(message: String, cause: Throwable? = null) :
     RuntimeException(message, cause)
 
+/** What [CodeHost.bundle] wrote: the repository's default branch, and the task's if it's there. */
+data class Bundled(val defaultBranch: String, val hasBranch: Boolean)
+
 /**
  * Where tasks' repositories live, named `owner/name`. Only the worker reaches it, with its own
- * credentials: it brings a repository into a sandbox, and publishes the sandbox's work, as Git
+ * credentials: it brings a repository into a sandbox, and takes the sandbox's work out, as Git
  * bundles, so the sandbox never holds them.
  */
 interface CodeHost {
@@ -36,22 +39,30 @@ interface CodeHost {
   fun cloneUrl(repository: String): String
 
   /**
-   * Writes the repository's [branch], or its default branch where there's no [branch] yet, as a
-   * bundle to [target], and says which branch it wrote.
+   * Writes the repository's default branch, and its [branch] if it's there, as a bundle to
+   * [target].
    */
-  fun bundle(repository: String, branch: String, target: Path): String
+  fun bundle(repository: String, branch: String, target: Path): Bundled
 
   /**
    * Pushes the commit the [bundle]'s `HEAD` names to the repository's [branch], replacing what's
-   * there, and opens a pull request from it to the default branch unless one is open. Answers the
-   * pull request's URL.
+   * there.
    */
-  fun publish(repository: String, bundle: Path, branch: String, title: String, body: String): String
+  fun push(repository: String, bundle: Path, branch: String)
+
+  /**
+   * Opens a pull request from the repository's [branch] to its default branch, or updates the one
+   * open, with [title] and [body]. Answers its URL.
+   */
+  fun openPullRequest(repository: String, branch: String, title: String, body: String): String
 }
 
-/** Opens pull requests, or finds the one open from a branch. */
+/** Opens pull requests, or updates the one open from a branch. */
 fun interface PullRequests {
-  /** Answers the URL of the pull request from [head] to [base], opening it unless it's open. */
+  /**
+   * Answers the URL of the pull request from [head] to [base], opening it, or giving the one open
+   * [title] and [body].
+   */
   fun open(repository: String, head: String, base: String, title: String, body: String): String
 }
 
@@ -66,33 +77,29 @@ class GitCodeHost(
 ) : CodeHost {
   override fun cloneUrl(repository: String) = remoteUrlOf(repository)
 
-  override fun bundle(repository: String, branch: String, target: Path): String =
+  override fun bundle(repository: String, branch: String, target: Path): Bundled =
       withRepository(repository) { git ->
         val refs = remoteRefs(repository)
-        val name =
-            if (refs.containsKey("${Constants.R_HEADS}$branch")) branch
-            else defaultBranchIn(repository, refs)
-        val ref = "${Constants.R_HEADS}$name"
+        val defaultBranch = defaultBranchIn(repository, refs)
+        val hasBranch = refs.containsKey("${Constants.R_HEADS}$branch")
+        val included =
+            listOfNotNull(defaultBranch, branch.takeIf { hasBranch }).map {
+              "${Constants.R_HEADS}$it"
+            }
 
         git.fetch()
             .setRemote(remoteUrlOf(repository))
             .setCredentialsProvider(credentials())
-            .setRefSpecs(RefSpec("+$ref:$ref"))
+            .setRefSpecs(included.map { RefSpec("+$it:$it") })
             .call()
 
         val writer = BundleWriter(git.repository)
-        writer.include(ref, git.repository.resolve(ref))
+        included.forEach { writer.include(it, git.repository.resolve(it)) }
         Files.newOutputStream(target).use { writer.writeBundle(NullProgressMonitor.INSTANCE, it) }
-        name
+        Bundled(defaultBranch, hasBranch)
       }
 
-  override fun publish(
-      repository: String,
-      bundle: Path,
-      branch: String,
-      title: String,
-      body: String,
-  ): String {
+  override fun push(repository: String, bundle: Path, branch: String) {
     withRepository(repository) { git ->
       val ref = "${Constants.R_HEADS}$branch"
       git.fetch().setRemote(bundle.toString()).setRefSpecs(RefSpec("+HEAD:$ref")).call()
@@ -111,7 +118,14 @@ class GitCodeHost(
         )
       }
     }
+  }
 
+  override fun openPullRequest(
+      repository: String,
+      branch: String,
+      title: String,
+      body: String,
+  ): String {
     val base = defaultBranchIn(repository, remoteRefs(repository))
     return pullRequests.open(repository, branch, base, title, body)
   }
@@ -172,7 +186,7 @@ private val listType = Argument.listOf(mapType)
 fun gitHub(token: () -> String): CodeHost =
     GitCodeHost({ "https://github.com/$it.git" }, token, GitHubPullRequests(token))
 
-/** Opens pull requests through GitHub's REST API. */
+/** Opens and updates pull requests through GitHub's REST API. */
 class GitHubPullRequests(
     private val token: () -> String,
     private val apiUrl: URI = URI.create("https://api.github.com"),
@@ -201,7 +215,19 @@ class GitHubPullRequests(
       val open = call("GET", "/repos/$repository/pulls?state=open&head=$query", null)
       if (open.statusCode() == okStatus) {
         objectMapper.readValue(open.body(), listType)?.firstOrNull()?.let {
-          return it["html_url"] as String
+          val updated =
+              call(
+                  "PATCH",
+                  "/repos/$repository/pulls/${(it["number"] as Number).toLong()}",
+                  mapOf("title" to title, "body" to body),
+              )
+          if (updated.statusCode() != okStatus) {
+            throw CodeHostException(
+                "GitHub refused to update the pull request (${updated.statusCode()}): " +
+                    updated.body().decodeToString()
+            )
+          }
+          return urlIn(updated.body())
         }
       }
     }

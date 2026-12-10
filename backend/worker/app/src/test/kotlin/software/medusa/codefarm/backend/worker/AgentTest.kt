@@ -20,7 +20,9 @@ import software.medusa.codefarm.backend.sandbox.SandboxHandle
 import software.medusa.codefarm.backend.sandbox.SandboxStarter
 import software.medusa.codefarm.backend.storage.ChatMessage
 import software.medusa.codefarm.backend.storage.Database
+import software.medusa.codefarm.backend.storage.JobProgress
 import software.medusa.codefarm.backend.storage.JobStore
+import software.medusa.codefarm.backend.storage.Reviews
 import software.medusa.codefarm.backend.storage.TaskStore
 import software.medusa.codefarm.backend.storage.TestDatabase
 import software.medusa.codefarm.backend.storage.ToolCall
@@ -60,6 +62,8 @@ class AgentTest {
 
   private val jobs = JobStore(dataSource)
 
+  private val progress = JobProgress(dataSource)
+
   private val server = HttpServer.create(InetSocketAddress("localhost", 0), 0)
 
   private val provider = InProcessSandboxes(URI.create("http://localhost:${server.address.port}"))
@@ -74,6 +78,7 @@ class AgentTest {
   private val agent =
       Agent(
           jobs,
+          progress,
           LlmClient(LlmSettings(apiKey = { "test-key" }, baseUrl = llm.baseUrl)),
           sandboxes,
           codeHost.codeHost,
@@ -96,6 +101,7 @@ class AgentTest {
           "Read",
           "Read https://github.com/acme/widget's README",
           listOf("acme/widget"),
+          Reviews(ai = false, human = false),
       )
 
   @Test
@@ -106,8 +112,8 @@ class AgentTest {
     // The first worker saves the model's call of a tool, then stops before running it, leaving
     // the sandbox running
     val first = assertNotNull(jobs.claim(Duration.ofMillis(1)))
-    sandboxes.open(id, Cancellation()).use { sandbox ->
-      Tools(first, jobs.task(first), sandbox, codeHost.codeHost, jobs).prepare()
+    sandboxes.open(first.id, Cancellation()).use { sandbox ->
+      Tools(first, progress.task(first), sandbox, codeHost.codeHost, progress).prepare()
       sandbox.writeFile("acme/widget/notes.txt", "Left by the first worker")
     }
     val call =
@@ -118,7 +124,7 @@ class AgentTest {
                 """{"command":"cat README.md notes.txt","directory":"acme/widget"}""",
             ),
         )
-    jobs.append(first, ChatMessage("assistant", null, listOf(call)), Duration.ofMillis(1))
+    progress.append(first, ChatMessage("assistant", null, listOf(call)), Duration.ofMillis(1))
     Thread.sleep(10)
 
     // Its lease ran out, so another worker takes the job over
@@ -131,10 +137,11 @@ class AgentTest {
     agent.run(second, Cancellation())
 
     // The first worker can't write anymore
-    assertFalse(jobs.append(first, ChatMessage("assistant", "Late"), longLease))
+    assertFalse(progress.append(first, ChatMessage("assistant", "Late"), longLease))
 
     val task = assertNotNull(tasks.task("someone", id))
-    assertEquals("done", task.job?.state)
+    val job = task.jobs.single()
+    assertEquals("done", job.state)
     assertEquals(
         listOf(
             "Read https://github.com/acme/widget's README",
@@ -142,8 +149,10 @@ class AgentTest {
             "Exit code 0\nHiLeft by the first worker",
             "Read",
         ),
-        task.messages.map { it.content },
+        job.messages.map { it.content },
     )
+    // It submitted nothing, so it waits for feedback
+    assertEquals("work", task.stage)
     assertEquals(1, llm.requests.size)
 
     // One sandbox served both workers, and went once the job was over
@@ -159,12 +168,12 @@ class AgentTest {
     val id = create()
     val job = assertNotNull(jobs.claim(longLease))
 
-    assertTrue(jobs.setStep(job, "Starting the sandbox", longLease))
-    assertEquals("Starting the sandbox", tasks.task("someone", id)?.job?.step)
+    assertTrue(progress.setStep(job, "Starting the sandbox", longLease))
+    assertEquals("Starting the sandbox", tasks.task("someone", id)?.jobs?.last()?.step)
 
     val steps = mutableListOf<String>()
-    sandboxes.open(id, Cancellation()).use { sandbox ->
-      Tools(job, jobs.task(job), sandbox, codeHost.codeHost, jobs, onStep = { steps += it })
+    sandboxes.open(job.id, Cancellation()).use { sandbox ->
+      Tools(job, progress.task(job), sandbox, codeHost.codeHost, progress, onStep = { steps += it })
           .prepare()
     }
     assertEquals(listOf("Cloning acme/widget"), steps)
@@ -174,8 +183,8 @@ class AgentTest {
 
     // Nothing's left to show once it's over
     val task = assertNotNull(tasks.task("someone", id))
-    assertEquals("done", task.job?.state)
-    assertNull(task.job?.step)
+    assertEquals("done", task.jobs.last().state)
+    assertNull(task.jobs.last().step)
     assertTrue(provider.running.isEmpty())
   }
 
@@ -198,7 +207,7 @@ class AgentTest {
     agent.run(job, Cancellation())
 
     val task = assertNotNull(tasks.task("someone", id))
-    assertEquals("failed", task.job?.state)
+    assertEquals("failed", task.jobs.last().state)
     assertEquals(0, llm.requests.size)
   }
 }

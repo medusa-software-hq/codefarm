@@ -6,6 +6,7 @@ import java.net.InetSocketAddress
 import java.util.concurrent.Executors
 import software.medusa.codefarm.backend.sandbox.SandboxApi
 import software.medusa.codefarm.backend.storage.Database
+import software.medusa.codefarm.backend.storage.JobProgress
 import software.medusa.codefarm.backend.storage.JobStore
 
 /** The worker, running; closing it stops it, giving its jobs back. */
@@ -26,11 +27,11 @@ private const val methodNotAllowedStatus = 405
 /** Worker starter. */
 data object WorkerStarter {
   /**
-   * Starts the worker, running the agent on the tasks' jobs in the database at [databaseUrl], each
-   * in a sandbox of the task's own that [sandboxProvider] starts, asking the model as [llm] says,
-   * and reaching the tasks' repositories at [codeHost]. Answers on [port] (0 for any free one):
-   * `GET /healthz` for its probes, and `POST /impl/worker/wake`, by which the service tells it
-   * there's a job. The sandboxes' daemons dial [sandboxPort] (0 for any free one), which
+   * Starts the worker, running the tasks' jobs in the database at [databaseUrl]: the agent's, each
+   * in a sandbox of the job's own that [sandboxProvider] starts, asking the model as [llm] says,
+   * and publishing, reaching the tasks' repositories at [codeHost]. Answers on [port] (0 for any
+   * free one): `GET /healthz` for its probes, and `POST /impl/worker/wake`, by which the service
+   * tells it there's a job. The sandboxes' daemons dial [sandboxPort] (0 for any free one), which
    * [sandboxProvider] is given, so the sandboxes are told where to dial.
    *
    * It doesn't migrate: the service brings the schema up to date as it starts. A worker that starts
@@ -58,8 +59,10 @@ data object WorkerStarter {
       }
 
       val jobStore = JobStore(dataSource)
-      val agent = Agent(jobStore, LlmClient(llm), sandboxes, codeHost, settings)
-      val worker = Worker(jobStore, agent, settings)
+      val progress = JobProgress(dataSource)
+      val agent = Agent(jobStore, progress, LlmClient(llm), sandboxes, codeHost, settings)
+      val publisher = Publisher(jobStore, progress, codeHost, settings)
+      val worker = Worker(jobStore, agent, publisher, settings)
 
       val server =
           HttpServer.create(InetSocketAddress(port), 0)

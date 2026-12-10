@@ -28,36 +28,63 @@ data class ChatMessage(
 
 private val toolCallsType = Argument.listOf(ToolCall::class.java)
 
-/** Reads and writes the messages of tasks' logs, as the API takes them. */
+/** Reads and writes the messages of jobs' logs, as the API takes them. */
 class MessageRows(private val objectMapper: ObjectMapper = ObjectMapper.getDefault()) {
-  fun insert(connection: Connection, taskId: UUID, message: ChatMessage) {
+  /** Adds [message] to the log of the job [jobId], which changes its task. */
+  fun insert(connection: Connection, jobId: Long, message: ChatMessage) {
     connection.update(
         """
-        INSERT INTO messages (task_id, role, content, tool_calls, tool_call_id)
+        INSERT INTO messages (job_id, role, content, tool_calls, tool_call_id)
         VALUES (?, ?, ?, ?::jsonb, ?)
         """,
-        taskId,
+        jobId,
         message.role,
         message.content,
         message.toolCalls?.let { objectMapper.writeValueAsString(it) },
         message.toolCallId,
     )
-    connection.update("UPDATE tasks SET updated_at = now() WHERE id = ?", taskId)
+    connection.update(
+        "UPDATE tasks SET updated_at = now() WHERE id = (SELECT task_id FROM jobs WHERE id = ?)",
+        jobId,
+    )
   }
 
-  fun of(connection: Connection, taskId: UUID): List<ChatMessage> =
+  /** The log of the job [jobId]. */
+  fun ofJob(connection: Connection, jobId: Long): List<ChatMessage> =
+      of(connection, "m.job_id = ?", jobId).map { it.second }
+
+  /**
+   * What the agent did on the task [taskId] over all its runs, each from the description or the
+   * feedback that started it: the log its runs carry on.
+   */
+  fun ofWork(connection: Connection, taskId: UUID): List<ChatMessage> =
+      of(connection, "j.task_id = ? AND j.kind = 'work'", taskId).map { it.second }
+
+  /** The logs of all the jobs of the task [taskId], by their jobs' IDs. */
+  fun ofTask(connection: Connection, taskId: UUID): Map<Long, List<ChatMessage>> =
+      of(connection, "j.task_id = ?", taskId).groupBy({ it.first }, { it.second })
+
+  private fun of(
+      connection: Connection,
+      condition: String,
+      parameter: Any,
+  ): List<Pair<Long, ChatMessage>> =
       connection.query(
           """
-          SELECT role, content, tool_calls, tool_call_id FROM messages
-          WHERE task_id = ? ORDER BY id
+          SELECT m.job_id, m.role, m.content, m.tool_calls, m.tool_call_id
+          FROM messages m JOIN jobs j ON j.id = m.job_id
+          WHERE $condition ORDER BY m.id
           """,
-          taskId,
+          parameter,
       ) {
-        ChatMessage(
-            it.getString("role"),
-            it.getString("content"),
-            it.getString("tool_calls")?.let { json -> objectMapper.readValue(json, toolCallsType) },
-            it.getString("tool_call_id"),
-        )
+        it.getLong("job_id") to
+            ChatMessage(
+                it.getString("role"),
+                it.getString("content"),
+                it.getString("tool_calls")?.let { json ->
+                  objectMapper.readValue(json, toolCallsType)
+                },
+                it.getString("tool_call_id"),
+            )
       }
 }

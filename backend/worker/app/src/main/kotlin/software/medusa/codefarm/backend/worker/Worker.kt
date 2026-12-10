@@ -11,12 +11,14 @@ import software.medusa.codefarm.backend.storage.JobStore
 private val logger = LoggerFactory.getLogger(Worker::class.java)
 
 /**
- * Runs the agent on the jobs the service queues, a few at a time. The service tells it when there's
- * a new job; otherwise it looks for jobs only rarely, so the database can suspend while idle.
+ * Runs the jobs the service queues, a few at a time: the agent on its tasks' work and reviews, and
+ * the publisher on their publishing. The service tells it when there's a new job; otherwise it
+ * looks for jobs only rarely, so the database can suspend while idle.
  */
 class Worker(
     private val jobStore: JobStore,
     private val agent: Agent,
+    private val publisher: Publisher,
     private val settings: WorkerSettings,
 ) {
   private val running = ConcurrentHashMap<ClaimedJob, Cancellation>()
@@ -88,7 +90,8 @@ class Worker(
 
       jobThreads.execute {
         try {
-          agent.run(job, cancellation)
+          if (job.kind == "publish") publisher.run(job, cancellation)
+          else agent.run(job, cancellation)
         } catch (@Suppress("TooGenericExceptionCaught") exception: Exception) {
           logger.error("Job {} failed unexpectedly", job.id, exception)
           runCatching { jobStore.finish(job, "failed", "The worker failed unexpectedly") }

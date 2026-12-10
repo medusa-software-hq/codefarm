@@ -12,10 +12,17 @@ import io.micronaut.scheduling.TaskExecutors
 import io.micronaut.scheduling.annotation.ExecuteOn
 import io.micronaut.serde.annotation.Serdeable
 import java.util.UUID
+import software.medusa.codefarm.backend.storage.Reviews
 import software.medusa.codefarm.backend.storage.TaskStore
 import software.medusa.codefarm.backend.storage.TaskSummary
 
-@Serdeable data class NewTask(val description: String)
+/** A task to create: what to do, and the reviews its work goes through before it's published. */
+@Serdeable
+data class NewTask(
+    val description: String,
+    val aiReview: Boolean = false,
+    val humanReview: Boolean = false,
+)
 
 @Serdeable data class Feedback(val content: String)
 
@@ -53,8 +60,9 @@ fun repositoriesIn(description: String): List<String> =
         .toList()
 
 /**
- * The person's tasks. Creating one, or giving feedback on it, queues a job, which the worker runs
- * in a sandbox of the task's own; the browser reads the task again to follow it.
+ * The person's tasks. Creating one, or giving feedback on it, queues a job of its agent's work,
+ * which the worker runs in a sandbox of the job's own, followed by the reviews the task asks for
+ * and publishing; the browser reads the task again to follow it.
  */
 @Controller("/impl/api/tasks")
 @ExecuteOn(TaskExecutors.BLOCKING)
@@ -78,7 +86,14 @@ class TaskController(private val store: TaskStore, private val workerWake: Worke
       return HttpResponse.badRequest(ApiError(it))
     }
 
-    val id = store.create(request.owner, titleOf(description), description, repositories)
+    val id =
+        store.create(
+            request.owner,
+            titleOf(description),
+            description,
+            repositories,
+            Reviews(ai = task.aiReview, human = task.humanReview),
+        )
     workerWake.wake()
     return HttpResponse.created(Created(id))
   }
@@ -87,7 +102,7 @@ class TaskController(private val store: TaskStore, private val workerWake: Worke
   fun get(request: HttpRequest<*>, id: UUID): HttpResponse<*> =
       store.task(request.owner, id)?.let { HttpResponse.ok(it) } ?: notFound()
 
-  /** Runs the task again, with the person's feedback on what it did. */
+  /** Has the agent work on the task again, at any stage, with the person's feedback. */
   @Post("/{id}/feedback")
   fun feedback(request: HttpRequest<*>, id: UUID, @Body feedback: Feedback): HttpResponse<*> {
     val content = feedback.content.trim()
@@ -98,10 +113,15 @@ class TaskController(private val store: TaskStore, private val workerWake: Worke
     return queued(store.addFeedback(request.owner, id, content))
   }
 
-  /** Runs the task again as it stands, e.g. after its run failed. */
+  /** Does the task's stage again, e.g. after its job failed. */
   @Post("/{id}/retry")
   fun retry(request: HttpRequest<*>, id: UUID): HttpResponse<*> =
-      queued(store.retry(request.owner, id))
+      queued(store.retry(request.owner, id), "There's nothing to do again")
+
+  /** Approves the work submitted on a task waiting for the person's review, to publish it. */
+  @Post("/{id}/approve")
+  fun approve(request: HttpRequest<*>, id: UUID): HttpResponse<*> =
+      queued(store.approve(request.owner, id), "The task isn't waiting for your review")
 
   @Post("/{id}/cancel")
   fun cancel(request: HttpRequest<*>, id: UUID): HttpResponse<*> {
@@ -113,7 +133,10 @@ class TaskController(private val store: TaskStore, private val workerWake: Worke
   fun delete(request: HttpRequest<*>, id: UUID): HttpResponse<*> =
       if (store.delete(request.owner, id)) HttpResponse.noContent<Any>() else notFound()
 
-  private fun queued(result: TaskStore.QueueResult): HttpResponse<*> =
+  private fun queued(
+      result: TaskStore.QueueResult,
+      wrongStage: String = "The task can't do that now",
+  ): HttpResponse<*> =
       when (result) {
         TaskStore.QueueResult.Queued -> {
           workerWake.wake()
@@ -122,6 +145,8 @@ class TaskController(private val store: TaskStore, private val workerWake: Worke
         TaskStore.QueueResult.NotFound -> notFound()
         TaskStore.QueueResult.Busy ->
             HttpResponse.status<ApiError>(HttpStatus.CONFLICT).body(ApiError("The task is running"))
+        TaskStore.QueueResult.WrongStage ->
+            HttpResponse.status<ApiError>(HttpStatus.CONFLICT).body(ApiError(wrongStage))
       }
 
   private fun notFound() = HttpResponse.notFound(ApiError("There's no such task"))

@@ -18,7 +18,7 @@ data class OpenedPullRequest(
 
 /**
  * Stands in for GitHub: bare repositories in a temporary directory, created with [create], and pull
- * requests that are only written down, in [pullRequests].
+ * requests that are only written down, in [pullRequests], each time they're opened or updated.
  */
 class LocalCodeHost : AutoCloseable {
   private val root = Files.createTempDirectory("codefarm-code-host-")
@@ -32,8 +32,12 @@ class LocalCodeHost : AutoCloseable {
           { directoryOf(it).toUri().toString() },
           null,
           { repository, head, base, title, body ->
+            // The one open from the branch, or a new one
+            val opened =
+                pullRequests.filter { it.repository == repository }.map { it.head }.distinct()
+            val index = opened.indexOf(head).let { if (it == -1) opened.size else it }
             pullRequests += OpenedPullRequest(repository, head, base, title, body)
-            "https://example.com/$repository/pull/${pullRequests.size}"
+            "https://example.com/$repository/pull/${index + 1}"
           },
       )
 
