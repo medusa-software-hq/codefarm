@@ -6,10 +6,11 @@ plugins {
 }
 
 // Brings the service and the worker up on this machine, each as the cluster runs it, on a database
-// of its own; the stack tests call it over HTTP
+// of its own, with tasks' sandboxes in its own process; the stack tests call it over HTTP
 dependencies {
   implementation(project(":backend:service:app"))
   implementation(project(":backend:worker:app"))
+  implementation(project(":backend:sandbox:app"))
   implementation(libs.embedded.postgres)
   implementation(platform(libs.embedded.postgres.binaries.bom))
 

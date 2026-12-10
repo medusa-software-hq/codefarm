@@ -44,7 +44,7 @@ private val poolConnectionTimeout = Duration.ofSeconds(30)
 
 private const val maxConnections = 5
 
-/** The database the conversations are kept in. */
+/** The database the tasks are kept in. */
 data object Database {
   /**
    * A pool of connections to the database at [url], as Neon gives it

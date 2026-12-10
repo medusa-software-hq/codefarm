@@ -19,8 +19,8 @@ data class WorkerSettings(
      * Rare, so that the database can suspend between them.
      */
     val sweepInterval: Duration = Duration.ofHours(1),
-    /** How many times the model may be asked to answer one message, as it calls tools. */
-    val maxSteps: Int = 20,
+    /** How many times the model may be asked on one run of a task, as it calls tools. */
+    val maxSteps: Int = 100,
     /** How many times a job is started, e.g. after its worker stopped, before it fails. */
     val maxAttempts: Int = 3,
 )

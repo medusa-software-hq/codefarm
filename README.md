@@ -6,28 +6,32 @@ Changes are proposed as pull requests and checked there.
 
 ## Local development
 
-Give the worker an OpenRouter key, run the local stack, then the frontend, and open the URL Vite prints:
+Give the worker an OpenRouter key and a GitHub token that can push to the repositories tasks work on and open pull requests there, run the local stack, then the frontend, and open the URL Vite prints:
 
 ```sh
 export CODEFARM_LLM_API_KEY=sk-or-...
+export CODEFARM_GITHUB_TOKEN=github_pat_...
 task gradle:runStack
 task frontend:dev
 ```
 
-The local stack (`backend/local-stack`) starts a fresh embedded PostgreSQL, the worker and the service in one process, with the service on port 8080. `CODEFARM_LLM_BASE_URL` and `CODEFARM_LLM_MODEL` point it at another OpenAI-compatible API or model.
+The local stack (`backend/local-stack`) starts a fresh embedded PostgreSQL, the worker and the service in one process, with the service on port 8080. `CODEFARM_LLM_BASE_URL` and `CODEFARM_LLM_MODEL` point it at another OpenAI-compatible API or model. Tasks' sandboxes are daemons in the same process, each in a temporary directory: they're not isolated, so their commands run as you.
 
 The frontend's dev server stands in for the Gateway, forwarding `/api/*` to the service, which names a fixed caller locally instead of reading IAP's headers.
 
 ## How it works
 
-The backend is two deployables, each an image of its own, built with Jib:
+Codefarm runs coding agents on tasks. A task is a change meant to end in a commit or a few, described by a person, who links the GitHub repositories it's in (`https://github.com/owner/name`). Its work is published as a pull request in each, from a branch of the task's own. The person can give feedback on what it did, which runs it again.
 
-- The **service** answers the API. It keeps each person's conversations in PostgreSQL, and when a message comes, it saves it with a job to answer it, and tells the worker. It migrates the database as it starts.
-- The **worker** runs the agent: it claims a job, asks the model, runs the tools the model calls, and asks again until the model answers without calling any. It saves every step as it goes, and the answer being written every 300 ms, so the browser follows the answer by reading the conversation again, and a job whose worker stopped is carried on by the next from its last saved step. It holds each job under a lease it renews, so a job is run by one worker at a time.
+The backend is two deployables, each an image of its own, built with Jib, and the sandbox image:
 
-The agent's tools are its own: files kept for each conversation, which it can list, read, write and delete, and which the page shows beside the conversation; and a calculator. Nothing runs outside the worker.
+- The **service** answers the API. It keeps each person's tasks in PostgreSQL, and when one is created or given feedback, it saves it with a job to run it, and tells the worker. It migrates the database as it starts.
+- The **worker** runs the agent: it claims a job, starts the task's sandbox, brings the repositories in, asks the model, runs the tools the model calls in the sandbox, and asks again until the model answers without calling any. It saves every step as it goes, and the answer being written every 300 ms, so the browser follows the run by reading the task again, and a job whose worker stopped is carried on by the next from its last saved step, in the same sandbox. It holds each job under a lease it renews, so a job is run by one worker at a time. The sandbox is deleted once the job is over.
+- The **sandbox** image is what each task's sandbox runs: a daemon, and the tools agents work with. In the cluster, a sandbox is a pod of GKE Sandbox (gVisor), in a namespace of its own, on nodes that start only while tasks run.
 
-The service tells the worker about a job at `/impl/worker/wake`; otherwise the worker looks for jobs only as it starts and once an hour, so that the database, Neon in the cluster, can suspend while nobody uses it.
+The sandbox holds no secrets. Its daemon dials out to the worker, with a token that only names its own sandbox, asks for commands (run a shell command, read or write a file, move a file in or out), and answers each. The model's key and the agent loop stay in the worker. Git credentials do too: the worker fetches a repository and moves it into the sandbox as a Git bundle, and when the agent calls `publish`, it moves the commit out as a bundle and pushes it to the task's branch, then opens the pull request, with Codefarm's GitHub token.
+
+The service tells the worker about a job at `/impl/worker/wake`; otherwise the worker looks for jobs only as it starts and once an hour, so that the database, Neon in the cluster, can suspend while nobody uses it. Sandboxes' daemons dial the worker at `/impl/sandbox/*`, on a port of its own.
 
 The model is DeepSeek V4 Flash through OpenRouter by default, after a system prompt of the worker's own.
 
@@ -35,10 +39,13 @@ The model is DeepSeek V4 Flash through OpenRouter by default, after a system pro
 
 A folder under `backend` is either a module, with `src`, or a group of modules, never both.
 
-- `common`: logging and reading settings from the environment, shared by both deployables.
+- `common`: logging and reading settings from the environment, shared by the deployables.
 - `storage`: the database, its migrations and the stores over it.
 - `service/app`, `worker/app`: each deployable's code, started explicitly by its starter with everything it needs.
-- `service/gke`, `worker/gke`: each deployable's entry point in the cluster, reading its settings from the environment, and its image.
-- `local-stack`: both deployables in one process, for development and the end-to-end tests.
+- `service/gke`, `worker/gke`: each deployable's entry point in the cluster, reading its settings from the environment, and its image. The worker's starts tasks' sandboxes as pods.
+- `sandbox/protocol`: what the sandbox's daemon and the worker say to each other.
+- `sandbox/app`: the daemon, started explicitly by its starter.
+- `sandbox/image`: the daemon's entry point in a sandbox, and the sandbox image's Dockerfile.
+- `local-stack`: both deployables in one process, with sandboxes in it too, for development and the end-to-end tests.
 
-In the cluster, the service reads `CODEFARM_DATABASE_URL_FILE` and `CODEFARM_WORKER_URL`, and the worker reads `CODEFARM_DATABASE_URL_FILE` and `CODEFARM_LLM_API_KEY_FILE`. The files are mounted from Secret Manager; the database's URL is as Neon gives it (`postgresql://…`). Each is required: a deployable missing one does not start.
+In the cluster, the service reads `CODEFARM_DATABASE_URL_FILE` and `CODEFARM_WORKER_URL`. The worker reads `CODEFARM_DATABASE_URL_FILE`, `CODEFARM_LLM_API_KEY_FILE` and `CODEFARM_GITHUB_TOKEN_FILE`, and where sandboxes go: `CODEFARM_SANDBOX_NAMESPACE`, `CODEFARM_SANDBOX_IMAGE` and `CODEFARM_SANDBOX_WORKER_URL`, where their daemons dial it. The files are mounted from Secret Manager; the database's URL is as Neon gives it (`postgresql://…`). Each is required: a deployable missing one does not start. A sandbox's daemon reads `CODEFARM_WORKER_URL` and `CODEFARM_SANDBOX_TOKEN`, which the worker gives its pod.

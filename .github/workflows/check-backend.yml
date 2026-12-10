@@ -30,3 +30,8 @@ jobs:
 
       - name: Build the images
         run: ./gradlew :backend:service:gke:jibBuildTar :backend:worker:gke:jibBuildTar
+
+      - name: Build the sandbox image
+        run: |
+          ./gradlew :backend:sandbox:image:installDist
+          docker build backend/sandbox/image
