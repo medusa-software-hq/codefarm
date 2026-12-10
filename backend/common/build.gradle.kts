@@ -4,15 +4,12 @@ plugins {
   alias(libs.plugins.micronaut.library)
 }
 
-// What the service and the worker both use: logs Cloud Logging reads, and the health check their
-// probes ask
+// What the service and the worker both use: logs Cloud Logging reads, and their settings from the
+// environment
 dependencies {
-  api("io.micronaut:micronaut-http")
   implementation("io.micronaut.serde:micronaut-serde-jackson")
   api("ch.qos.logback:logback-classic")
 
-  testImplementation("io.micronaut:micronaut-http-server-netty")
-  testImplementation("io.micronaut:micronaut-http-client")
   testImplementation(libs.kotlin.test)
 }
 

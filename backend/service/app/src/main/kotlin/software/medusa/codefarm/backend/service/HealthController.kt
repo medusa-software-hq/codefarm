@@ -1,4 +1,4 @@
-package software.medusa.codefarm.backend.common
+package software.medusa.codefarm.backend.service
 
 import io.micronaut.http.MediaType
 import io.micronaut.http.annotation.Controller

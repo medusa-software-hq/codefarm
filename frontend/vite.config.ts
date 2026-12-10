@@ -2,7 +2,7 @@ import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
 /** Where `task gradle:runStack` serves the service. */
-const originUrl = 'http://localhost:8080';
+const serviceUrl = 'http://localhost:8080';
 
 export default defineConfig({
   plugins: [react()],
@@ -11,7 +11,7 @@ export default defineConfig({
     // Stands in for the Gateway's route; the service names a fixed caller locally, in place of IAP
     proxy: {
       '/api/': {
-        target: originUrl,
+        target: serviceUrl,
         rewrite: (path) => path.replace(/^\/api\//, '/impl/api/'),
       },
     },

@@ -6,7 +6,7 @@ plugins {
 rootProject.name = "codefarm"
 
 include(
-    // What both deployables use: their logging, and the health check their probes ask
+    // What both deployables use: their logging, and their settings from the environment
     ":backend:common",
     // Where the data lives: the stores, the schema and its migrations
     ":backend:storage",
