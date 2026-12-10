@@ -440,3 +440,61 @@ button.link {
   text-decoration: underline;
 }
 
+
+.cycles {
+  display: flex;
+  gap: 0.25rem;
+  overflow-x: auto;
+}
+
+.cycle-tab {
+  padding: 0.25rem 0.625rem;
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  background: none;
+  color: inherit;
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+
+.cycle-tab.past {
+  color: var(--muted);
+}
+
+.cycle-tab.draft {
+  border-style: dashed;
+}
+
+.cycle-tab.current {
+  border-color: #2563eb;
+}
+
+.cycle-tab.viewed {
+  background: var(--hover);
+  font-weight: 600;
+}
+
+.cycle-tab.plan {
+  color: var(--muted);
+}
+
+.cycle-state.draft,
+.cycle-state.past {
+  color: var(--muted);
+}
+
+.confirm {
+  max-width: 28rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  padding: 1rem 1.25rem;
+}
+
+.confirm h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1.05rem;
+}
+
+.confirm p {
+  margin: 0 0 1rem;
+}

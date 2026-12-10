@@ -1,6 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { type Job, type Stage, type Task, type TaskLink, type ToolCall, isRunning } from './api.ts';
-import { status } from './status.ts';
+import {
+  type CycleState,
+  type Job,
+  type Stage,
+  type Task,
+  type TaskLink,
+  type ToolCall,
+  isRunning,
+} from './api.ts';
+import { taskStatus } from './status.ts';
 
 /** Where another task is, as it reads beside its title. */
 const stageLabels: Record<Stage, string> = {
@@ -14,11 +22,13 @@ const stageLabels: Record<Stage, string> = {
 };
 
 /**
- * A task of a cycle that runs or ran: what its jobs did, with what the person can do about it, i.e.
- * approve its work, send its agent feedback, stop its job, or try it again.
+ * A task of a cycle that runs or ran: what its jobs did, with what the person can do about it while
+ * it's in the current cycle, i.e. approve its work, send its agent feedback, stop its job, or try it
+ * again.
  */
 export function TaskRun({
   task,
+  cycle,
   onOpen,
   onApprove,
   onSend,
@@ -26,6 +36,8 @@ export function TaskRun({
   onStop,
 }: {
   readonly task: Task;
+  /** The state of its cycle. */
+  readonly cycle: CycleState;
   readonly onOpen: (id: string) => void;
   readonly onApprove: () => void;
   readonly onSend: (content: string) => void;
@@ -33,15 +45,16 @@ export function TaskRun({
   readonly onStop: () => void;
 }) {
   const latest = latestOf(task);
+  const actionable = cycle === 'running' || cycle === 'done';
   return (
     <>
-      <TaskHeader task={task} onOpen={onOpen} />
+      <TaskHeader task={task} cycle={cycle} onOpen={onOpen} />
       <Log jobs={task.jobs} follow />
       {latest?.state === 'failed' && <p className="failure">{latest.error ?? 'The job failed.'}</p>}
-      {task.stage === 'human_review' && !isRunning(latest?.state) && (
+      {actionable && task.stage === 'human_review' && !isRunning(latest?.state) && (
         <Review task={task} onApprove={onApprove} />
       )}
-      <Feedback task={task} onSend={onSend} onRetry={onRetry} onStop={onStop} />
+      {actionable && <Feedback task={task} onSend={onSend} onRetry={onRetry} onStop={onStop} />}
     </>
   );
 }
@@ -69,12 +82,14 @@ function reviewsOf(task: Task): string {
 
 function TaskHeader({
   task,
+  cycle,
   onOpen,
 }: {
   readonly task: Task;
+  readonly cycle: CycleState;
   readonly onOpen: (id: string) => void;
 }) {
-  const { label, tone } = status(task.stage, latestOf(task)?.state);
+  const { label, tone } = taskStatus(task.stage, latestOf(task)?.state, cycle);
   return (
     <header className="task-header">
       <h1>
