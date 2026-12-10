@@ -355,7 +355,7 @@ function progressOf(job: Job): string {
   if (job.state === 'queued') {
     return 'Waiting for a worker…';
   }
-  if (job.step !== undefined) {
+  if (job.step != null) {
     return `${job.step}…`;
   }
   return job.kind === 'publish' ? 'Publishing…' : 'Thinking…';
@@ -438,7 +438,7 @@ function JobLog({ job }: { readonly job: Job }) {
         ),
       )}
       {isRunning(job.state) &&
-        (job.partial !== undefined && job.partial !== '' ? (
+        (job.partial != null && job.partial !== '' ? (
           <div className="message assistant">{job.partial}</div>
         ) : (
           // A tool that's running shows as such

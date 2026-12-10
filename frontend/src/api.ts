@@ -38,10 +38,10 @@ export type Job = {
   readonly kind: 'work' | 'review' | 'publish';
   readonly state: JobState;
   /** What the agent is writing. */
-  readonly partial?: string;
+  readonly partial?: string | null;
   /** What the worker is doing besides asking the model, e.g. starting the sandbox. */
-  readonly step?: string;
-  readonly error?: string;
+  readonly step?: string | null;
+  readonly error?: string | null;
   /** What a review concluded: whether it approved the work, or asked for changes. */
   readonly approved?: boolean | null;
   /** Its log: what started it, and what its agent did. */
