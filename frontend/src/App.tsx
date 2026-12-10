@@ -155,7 +155,6 @@ export function App() {
   return (
     <div className={`app${active !== null && active.files.length > 0 ? ' with-files' : ''}`}>
       <aside className="sidebar">
-        <Greeting />
         <button type="button" className="new-chat" onClick={() => setActiveId(null)}>
           New chat
         </button>
@@ -211,21 +210,6 @@ export function App() {
       {active !== null && active.files.length > 0 && <Files files={active.files} />}
     </div>
   );
-}
-
-function Greeting() {
-  const [greeting, setGreeting] = useState<string | null>(null);
-
-  useEffect(() => {
-    void (async () => {
-      const response = await fetch('/api/hello');
-      setGreeting(
-        response.ok ? await response.text() : `The greeting failed with ${response.status}.`,
-      );
-    })();
-  }, []);
-
-  return <p className="greeting">{greeting ?? 'Loading…'}</p>;
 }
 
 /** A tool call, named by its tool and its arguments, as briefly as they read. */

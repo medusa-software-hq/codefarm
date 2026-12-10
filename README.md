@@ -35,7 +35,7 @@ The model is DeepSeek V4 Flash through OpenRouter by default, after a system pro
 
 A folder under `backend` is either a module, with `src`, or a group of modules, never both.
 
-- `common`: logging and health, shared by both deployables.
+- `common`: logging and reading settings from the environment, shared by both deployables.
 - `storage`: the database, its migrations and the stores over it.
 - `service/app`, `worker/app`: each deployable's code, started explicitly by its starter with everything it needs.
 - `service/gke`, `worker/gke`: each deployable's entry point in the cluster, reading its settings from the environment, and its image.
