@@ -23,6 +23,8 @@ data class JobView(
     val state: String,
     /** The answer being written, not saved as a message yet. */
     val partial: String?,
+    /** What the worker is doing besides asking the model, e.g. starting the sandbox. */
+    val step: String?,
     val error: String?,
 )
 
@@ -88,10 +90,18 @@ class TaskStore(
         val job =
             connection
                 .query(
-                    "SELECT state, partial, error FROM jobs WHERE task_id = ? ORDER BY id DESC LIMIT 1",
+                    """
+                    SELECT state, partial, step, error FROM jobs
+                    WHERE task_id = ? ORDER BY id DESC LIMIT 1
+                    """,
                     id,
                 ) {
-                  JobView(it.getString("state"), it.getString("partial"), it.getString("error"))
+                  JobView(
+                      it.getString("state"),
+                      it.getString("partial"),
+                      it.getString("step"),
+                      it.getString("error"),
+                  )
                 }
                 .singleOrNull()
 
@@ -152,7 +162,7 @@ class TaskStore(
       dataSource.connection.use { connection ->
         connection.update(
             """
-            UPDATE jobs SET state = 'cancelled', partial = NULL, updated_at = now()
+            UPDATE jobs SET state = 'cancelled', partial = NULL, step = NULL, updated_at = now()
             WHERE state IN $activeStates AND task_id =
               (SELECT id FROM tasks WHERE id = ? AND owner = ?)
             """,

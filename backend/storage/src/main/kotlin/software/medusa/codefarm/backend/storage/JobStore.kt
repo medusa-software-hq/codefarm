@@ -134,12 +134,31 @@ class JobStore(
         ) > 0
       }
 
+  /**
+   * Saves what the worker is doing besides asking the model, or clears it with null, if the worker
+   * still holds the job.
+   */
+  fun setStep(job: ClaimedJob, step: String?, lease: Duration): Boolean =
+      dataSource.connection.use { connection ->
+        connection.update(
+            """
+            UPDATE jobs SET step = ?, lease_until = now() + ? * interval '1 millisecond',
+              updated_at = now()
+            WHERE id = ? AND claim = ? AND state = 'running'
+            """,
+            step,
+            lease.toMillis(),
+            job.id,
+            job.claim,
+        ) > 0
+      }
+
   /** Ends a job the worker holds, as `done` or `failed`. */
   fun finish(job: ClaimedJob, state: String, error: String? = null) {
     dataSource.connection.use { connection ->
       connection.update(
           """
-          UPDATE jobs SET state = ?, error = ?, partial = NULL, lease_until = NULL,
+          UPDATE jobs SET state = ?, error = ?, partial = NULL, step = NULL, lease_until = NULL,
             updated_at = now()
           WHERE id = ? AND claim = ? AND state = 'running'
           """,
@@ -156,7 +175,7 @@ class JobStore(
     dataSource.connection.use { connection ->
       connection.update(
           """
-          UPDATE jobs SET state = 'queued', claim = NULL, lease_until = NULL, partial = NULL,
+          UPDATE jobs SET state = 'queued', claim = NULL, lease_until = NULL, partial = NULL, step = NULL,
             attempts = attempts - 1, updated_at = now()
           WHERE id = ? AND claim = ? AND state = 'running'
           """,

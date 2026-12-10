@@ -60,9 +60,11 @@ class Agent(
 
   private fun runInSandbox(job: ClaimedJob, cancellation: Cancellation) {
     val task = jobStore.task(job)
+    step(job, "Starting the sandbox")
     sandboxes.open(job.taskId, cancellation).use { sandbox ->
-      val tools = Tools(job, task, sandbox, codeHost, jobStore)
+      val tools = Tools(job, task, sandbox, codeHost, jobStore, onStep = { step(job, it) })
       tools.prepare()
+      step(job, null)
 
       val context =
           "The task works on ${task.repositories.joinToString { "`${it.name}`" }}, " +
@@ -127,6 +129,10 @@ class Agent(
         if (!jobStore.setPartial(job, written.toString(), settings.lease)) cancellation.cancel()
       }
     }
+  }
+
+  private fun step(job: ClaimedJob, step: String?) {
+    if (!jobStore.setStep(job, step, settings.lease)) throw CancelledException()
   }
 
   private fun save(job: ClaimedJob, message: ChatMessage) {
