@@ -1,39 +1,43 @@
 package software.medusa.codefarm.origin.service
 
+import io.micronaut.context.annotation.Requires
 import jakarta.inject.Singleton
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
-import java.util.Optional
 import org.slf4j.LoggerFactory
 
-private val logger = LoggerFactory.getLogger(WorkerWaker::class.java)
+/**
+ * Tells the worker there's a job, so it claims it at once rather than at its next hourly look. A
+ * worker that misses it, e.g. while restarting, finds the job as it starts.
+ */
+fun interface WorkerWaker {
+  fun wake()
+}
+
+/** Wakes the worker running in this process, as locally and in the tests. */
+@Singleton
+@Requires(property = roleProperty, notEquals = serviceRole)
+class LocalWorkerWaker(private val worker: Worker) : WorkerWaker {
+  override fun wake() = worker.wake()
+}
+
+private val logger = LoggerFactory.getLogger(HttpWorkerWaker::class.java)
+
+private val wakeTimeout = Duration.ofSeconds(5)
 
 /** Where statuses stop meaning success, at redirects. */
 private const val firstUnsuccessfulStatus = 300
 
-private val wakeTimeout = Duration.ofSeconds(5)
-
-/**
- * Tells the worker there's a job: in this process, if it runs one, or else at its URL. A worker
- * that misses it, e.g. while restarting, finds the job as it starts.
- */
+/** Wakes the worker at its URL, as the service does in the cluster; nothing without one. */
 @Singleton
-class WorkerWaker(
-    private val configuration: WorkerConfiguration,
-    /** The worker in this process, unless it runs only the service. */
-    private val localWorker: Optional<Worker>,
-) {
+@Requires(property = roleProperty, value = serviceRole)
+class HttpWorkerWaker(private val configuration: WorkerConfiguration) : WorkerWaker {
   private val httpClient = HttpClient.newBuilder().connectTimeout(wakeTimeout).build()
 
-  fun wake() {
-    if (localWorker.isPresent) {
-      localWorker.get().wake()
-      return
-    }
-
+  override fun wake() {
     val url = configuration.url ?: return
     val request =
         HttpRequest.newBuilder(URI.create("${url.trimEnd('/')}/impl/worker/wake"))
