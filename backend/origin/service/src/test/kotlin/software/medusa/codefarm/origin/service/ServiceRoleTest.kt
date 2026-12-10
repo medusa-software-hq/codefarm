@@ -10,6 +10,7 @@ import io.micronaut.test.support.TestPropertyProvider
 import jakarta.inject.Inject
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import org.junit.jupiter.api.TestInstance
 
@@ -21,6 +22,13 @@ class ServiceRoleTest : TestPropertyProvider {
   @Inject @field:Client("/") lateinit var client: HttpClient
 
   override fun getProperties() = mapOf("codefarm.database.url" to TestDatabase.create())
+
+  @Inject lateinit var workerWaker: WorkerWaker
+
+  @Test
+  fun `wakes the worker over HTTP`() {
+    assertIs<HttpWorkerWaker>(workerWaker)
+  }
 
   @Test
   fun `queues a conversation for a worker elsewhere`() {
