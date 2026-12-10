@@ -1,23 +1,40 @@
 import { useState } from 'react';
-import type { Task, TaskForm, TaskNode } from './api.ts';
+import type { ListedRepository, Task, TaskForm, TaskNode } from './api.ts';
 import { Log } from './TaskRun.tsx';
 
-const emptyForm: TaskForm = { title: '', description: '', aiReview: false, humanReview: false };
+const emptyForm: TaskForm = {
+  title: '',
+  description: '',
+  repositories: [],
+  aiReview: false,
+  humanReview: false,
+};
+
+const sameForm = (a: TaskForm, b: TaskForm) =>
+  a.title === b.title &&
+  a.description === b.description &&
+  a.aiReview === b.aiReview &&
+  a.humanReview === b.humanReview &&
+  a.repositories.length === b.repositories.length &&
+  a.repositories.every((name, index) => name === b.repositories[index]);
 
 const formOf = (task: Task): TaskForm => ({
   title: task.title,
   description: task.description,
+  repositories: task.repositories.map((repository) => repository.name),
   aiReview: task.aiReview,
   humanReview: task.humanReview,
 });
 
 /**
  * A draft task of the cycle being edited, or a new one if [task] is null: what it's to do, the
- * reviews its work goes through, and the tasks it depends on, which the graph's edges show too.
+ * repositories it works on, picked from those listed, the reviews its work goes through, and the
+ * tasks it depends on, which the graph's edges show too.
  */
 export function TaskEditor({
   task,
   tasks,
+  repositories,
   onSave,
   onDelete,
   onDependOn,
@@ -26,6 +43,8 @@ export function TaskEditor({
   readonly task: Task | null;
   /** The cycle's tasks, which it may depend on. */
   readonly tasks: readonly TaskNode[];
+  /** The repositories listed, which it may work on. */
+  readonly repositories: readonly ListedRepository[];
   readonly onSave: (form: TaskForm) => void;
   readonly onDelete: () => void;
   readonly onDependOn: (id: string) => void;
@@ -33,9 +52,12 @@ export function TaskEditor({
 }) {
   const [form, setForm] = useState(task === null ? emptyForm : formOf(task));
   const saved = task === null ? emptyForm : formOf(task);
-  const changed = (Object.keys(form) as (keyof TaskForm)[]).some((key) => form[key] !== saved[key]);
+  const changed = !sameForm(form, saved);
+  const ready = form.description.trim() !== '' && form.repositories.length > 0;
   const set = <K extends keyof TaskForm>(key: K, value: TaskForm[K]) =>
     setForm((current) => ({ ...current, [key]: value }));
+
+  const choices = repositories.map((repository) => repository.name);
 
   const dependsOn = task?.dependsOn.map((link) => link.id) ?? [];
   const candidates = tasks.filter((node) => node.id !== task?.id && !dependsOn.includes(node.id));
@@ -45,7 +67,7 @@ export function TaskEditor({
       className="editor"
       onSubmit={(event) => {
         event.preventDefault();
-        if (form.description.trim() !== '') {
+        if (ready) {
           onSave({ ...form, title: form.title.trim(), description: form.description.trim() });
         }
       }}
@@ -66,13 +88,36 @@ export function TaskEditor({
           value={form.description}
           onChange={(event) => set('description', event.target.value)}
           rows={10}
-          placeholder="Fix the flaky login test in https://github.com/owner/name"
+          placeholder="Fix the flaky login test"
         />
       </label>
-      <p className="muted hint">
-        Link the repositories it works on, like https://github.com/owner/name. Its work is published
-        as a pull request in each, after the reviews you choose.
-      </p>
+      <fieldset className="repositories-picker">
+        <legend>Repositories</legend>
+        {choices.length === 0 ? (
+          <p className="muted hint">List the repositories tasks may work on first.</p>
+        ) : (
+          choices.map((name) => (
+            <label key={name}>
+              <input
+                type="checkbox"
+                checked={form.repositories.includes(name)}
+                onChange={(event) =>
+                  set(
+                    'repositories',
+                    event.target.checked
+                      ? [...form.repositories, name]
+                      : form.repositories.filter((picked) => picked !== name),
+                  )
+                }
+              />{' '}
+              {name}
+            </label>
+          ))
+        )}
+        <p className="muted hint">
+          Its work is published as a pull request in each, after the reviews you choose.
+        </p>
+      </fieldset>
       <div className="options">
         <label>
           <input
@@ -97,7 +142,7 @@ export function TaskEditor({
             Delete task
           </button>
         )}
-        <button type="submit" disabled={!changed || form.description.trim() === ''}>
+        <button type="submit" disabled={!changed || !ready}>
           {task === null ? 'Add task' : 'Save'}
         </button>
       </div>

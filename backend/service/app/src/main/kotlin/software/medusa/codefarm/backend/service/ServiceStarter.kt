@@ -4,6 +4,7 @@ import io.micronaut.context.ApplicationContext
 import io.micronaut.runtime.server.EmbeddedServer
 import software.medusa.codefarm.backend.storage.CycleStore
 import software.medusa.codefarm.backend.storage.Database
+import software.medusa.codefarm.backend.storage.RepositoryStore
 import software.medusa.codefarm.backend.storage.TaskGraphStore
 import software.medusa.codefarm.backend.storage.TaskStore
 
@@ -44,6 +45,7 @@ data object ServiceStarter {
               TaskController(TaskStore(dataSource), workerWake),
               CycleController(CycleStore(dataSource), workerWake),
               TaskGraphController(TaskGraphStore(dataSource)),
+              RepositoryController(RepositoryStore(dataSource)),
           )
           .properties(
               mapOf("micronaut.application.name" to "service", "micronaut.server.port" to port)

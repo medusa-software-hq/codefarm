@@ -124,12 +124,14 @@ export type Task = {
 
 /**
  * A draft task, as the person writes it: its title, named after its description's first line if
- * it's left blank, what to do, linking the repositories it works on, and the reviews its work goes
+ * it's left blank, what to do, the listed repositories it works on, and the reviews its work goes
  * through before it's published.
  */
 export type TaskForm = {
   readonly title: string;
   readonly description: string;
+  /** The repositories it works on, as `owner/name`, each listed. */
+  readonly repositories: readonly string[];
   readonly aiReview: boolean;
   readonly humanReview: boolean;
 };
@@ -216,3 +218,15 @@ export const approve = (id: string) => call<void>('POST', `/tasks/${id}/approve`
 
 /** Stops the task's job. */
 export const cancel = (id: string) => call<void>('POST', `/tasks/${id}/cancel`);
+
+/** A repository Codefarm's tasks may work on, as `owner/name` on GitHub. */
+export type ListedRepository = { readonly name: string };
+
+/** The repositories tasks may work on, by name. */
+export const getRepositories = () => call<ListedRepository[]>('GET', '/repositories');
+
+/** Lists a repository, as `owner/name`, for tasks to work on. */
+export const addRepository = (name: string) => call<void>('POST', '/repositories', { name });
+
+/** Takes a repository off the list, unless a task that wasn't published works on it. */
+export const removeRepository = (name: string) => call<void>('DELETE', `/repositories/${name}`);

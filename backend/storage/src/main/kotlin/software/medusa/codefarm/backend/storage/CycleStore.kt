@@ -50,7 +50,8 @@ data class CycleView(
 
 /**
  * What a task is to do: its [title], its [description], the [repositories] it works on, as
- * `owner/name`, and the [reviews] its work goes through before it's published.
+ * `owner/name`, each one listed by [RepositoryStore], and the [reviews] its work goes through
+ * before it's published.
  */
 data class TaskDraft(
     val title: String,

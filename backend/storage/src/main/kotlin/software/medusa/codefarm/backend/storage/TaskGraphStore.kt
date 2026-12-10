@@ -19,6 +19,10 @@ class TaskGraphStore(private val dataSource: DataSource) {
           null -> CycleResult.NotFound
           !in CycleStates.editable -> CycleResult.WrongState(frozen)
           else -> {
+            val repositories =
+                listedRepositories(connection, draft.repositories).getOrElse {
+                  return@transaction CycleResult.Invalid(it.message.orEmpty())
+                }
             val id = UUID.randomUUID()
             connection.update(
                 """
@@ -32,7 +36,7 @@ class TaskGraphStore(private val dataSource: DataSource) {
                 "codefarm/task-${id.toString().take(branchIdLength)}",
                 Stage.Draft.id,
             )
-            writeDraft(connection, id, draft)
+            writeDraft(connection, id, draft.copy(repositories = repositories))
             CycleResult.Done(id)
           }
         }
@@ -41,8 +45,14 @@ class TaskGraphStore(private val dataSource: DataSource) {
   /** Changes a draft task. */
   fun editTask(owner: String, id: UUID, draft: TaskDraft): CycleResult =
       editing(owner, id) { connection, _ ->
-        writeDraft(connection, id, draft)
-        CycleResult.Done(id)
+        listedRepositories(connection, draft.repositories)
+            .fold(
+                {
+                  writeDraft(connection, id, draft.copy(repositories = it))
+                  CycleResult.Done(id)
+                },
+                { CycleResult.Invalid(it.message.orEmpty()) },
+            )
       }
 
   /** Has a draft task depend on [dependsOn], of the same cycle. */

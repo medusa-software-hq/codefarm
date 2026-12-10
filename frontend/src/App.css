@@ -175,7 +175,8 @@ button.danger {
 
 .field input,
 .field textarea,
-.dependencies select {
+.dependencies select,
+.add-repository input {
   font: inherit;
   font-weight: normal;
   padding: 0.5rem;
@@ -205,20 +206,23 @@ button.danger {
   border-top: 1px solid var(--border);
 }
 
-.dependencies ul {
+.dependencies ul,
+.repository-list {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.dependencies li {
+.dependencies li,
+.repository-list li {
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 0.25rem 0;
 }
 
-.dependencies .remove {
+.dependencies .remove,
+.repository-list .remove {
   border: none;
   background: none;
   color: var(--muted);
@@ -440,6 +444,30 @@ button.link {
   text-decoration: underline;
 }
 
+.repositories-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  border: none;
+  font-size: 0.9rem;
+}
+
+.repositories-picker legend {
+  padding: 0 0 0.25rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.add-repository {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.add-repository input {
+  flex: 1;
+}
 
 .cycles {
   display: flex;
