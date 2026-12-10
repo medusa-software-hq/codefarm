@@ -5,6 +5,8 @@ embedded-postgres = "2.2.3"
 # The PostgreSQL the tests run, as Neon does
 embedded-postgres-binaries = "18.7.0"
 jib = "3.5.4"
+# Git in the worker, which brings tasks' repositories into their sandboxes and publishes their work
+jgit = "8.0.0.202612020050-r"
 kotlin = "2.4.10"
 ksp = "2.3.12"
 ktfmt = "0.27.0"
@@ -14,6 +16,7 @@ micronaut-plugin = "5.0.2"
 # A real PostgreSQL for the tests and the local stack, run from binaries rather than a container
 embedded-postgres = { module = "io.zonky.test:embedded-postgres", version.ref = "embedded-postgres" }
 embedded-postgres-binaries-bom = { module = "io.zonky.test.postgres:embedded-postgres-binaries-bom", version.ref = "embedded-postgres-binaries" }
+jgit = { module = "org.eclipse.jgit:org.eclipse.jgit", version.ref = "jgit" }
 kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }
 
 [plugins]

@@ -14,9 +14,15 @@ include(
     // in the cluster, as an image of its own
     ":backend:service:app",
     ":backend:service:gke",
-    // The worker runs the agent on the jobs; laid out as the service is
+    // The worker runs the agent on the tasks, each in a sandbox of its own; laid out as the
+    // service is
     ":backend:worker:app",
     ":backend:worker:gke",
+    // What runs in a task's sandbox: the daemon, which dials out to the worker and runs what it's
+    // sent, and the base image it's started in; `protocol` is what the two say to each other
+    ":backend:sandbox:protocol",
+    ":backend:sandbox:app",
+    ":backend:sandbox:image",
     // Brings the service and the worker up on this machine, as the cluster runs them
     ":backend:local-stack",
 )

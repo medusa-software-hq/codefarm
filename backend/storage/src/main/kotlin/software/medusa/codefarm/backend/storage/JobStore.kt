@@ -5,11 +5,15 @@ import java.util.UUID
 import javax.sql.DataSource
 
 /** A job the worker holds, under its [claim]. */
-data class ClaimedJob(val id: Long, val conversationId: UUID, val claim: UUID, val attempts: Int)
+data class ClaimedJob(val id: Long, val taskId: UUID, val claim: UUID, val attempts: Int)
+
+/** What the worker needs to know of the task a job runs. */
+data class TaskToRun(val branch: String, val repositories: List<TaskRepository>)
 
 /**
- * The jobs as the worker sees them: it claims one, renews its lease while running it, and saves the
- * agent's steps only while it still holds it, so a worker that lost a job can't write to it.
+ * The jobs that run tasks, as the worker sees them: it claims one, renews its lease while running
+ * it, and saves the agent's steps only while it still holds it, so a worker that lost a job can't
+ * write to it.
  */
 class JobStore(
     private val dataSource: DataSource,
@@ -32,14 +36,14 @@ class JobStore(
                   WHERE state = 'queued' OR (state = 'running' AND lease_until < now())
                   ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED
                 )
-                RETURNING id, conversation_id, attempts
+                RETURNING id, task_id, attempts
                 """,
                 claim,
                 lease.toMillis(),
             ) {
               ClaimedJob(
                   it.getLong("id"),
-                  it.getObject("conversation_id", UUID::class.java),
+                  it.getObject("task_id", UUID::class.java),
                   claim,
                   it.getInt("attempts"),
               )
@@ -61,8 +65,40 @@ class JobStore(
         ) > 0
       }
 
+  fun task(job: ClaimedJob): TaskToRun =
+      dataSource.connection.use { connection ->
+        val branch =
+            connection
+                .query("SELECT branch FROM tasks WHERE id = ?", job.taskId) { it.getString(1) }
+                .single()
+        TaskToRun(branch, repositoriesOf(connection, job.taskId))
+      }
+
+  /** Records the pull request a task's work in [repository] was published as. */
+  fun setPullRequest(job: ClaimedJob, repository: String, url: String) {
+    dataSource.connection.use { connection ->
+      connection.update(
+          "UPDATE task_repositories SET pull_request_url = ? WHERE task_id = ? AND repository = ?",
+          url,
+          job.taskId,
+          repository,
+      )
+    }
+  }
+
+  /**
+   * Whether the job is over, e.g. as the person stopped it or deleted its task, rather than given
+   * back or taken over by another worker, which carries on with it.
+   */
+  fun isOver(job: ClaimedJob): Boolean =
+      dataSource.connection.use { connection ->
+        connection
+            .query("SELECT 1 FROM jobs WHERE id = ? AND state IN $activeStates", job.id) { true }
+            .isEmpty()
+      }
+
   fun messages(job: ClaimedJob): List<ChatMessage> =
-      dataSource.connection.use { messageRows.of(it, job.conversationId) }
+      dataSource.connection.use { messageRows.of(it, job.taskId) }
 
   /** Saves what the agent said or a tool answered, if the worker still holds the job. */
   fun append(job: ClaimedJob, message: ChatMessage, lease: Duration): Boolean =
@@ -78,7 +114,7 @@ class JobStore(
                 job.id,
                 job.claim,
             ) > 0
-        if (held) messageRows.insert(connection, job.conversationId, message)
+        if (held) messageRows.insert(connection, job.taskId, message)
         held
       }
 

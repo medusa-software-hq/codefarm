@@ -1,59 +1,122 @@
 package software.medusa.codefarm.backend.worker
 
+import com.sun.net.httpserver.HttpServer
+import java.net.InetSocketAddress
+import java.net.URI
+import java.nio.file.Files
 import java.time.Duration
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.TestInstance
+import software.medusa.codefarm.backend.sandbox.SandboxApi
+import software.medusa.codefarm.backend.sandbox.SandboxHandle
+import software.medusa.codefarm.backend.sandbox.SandboxStarter
 import software.medusa.codefarm.backend.storage.ChatMessage
-import software.medusa.codefarm.backend.storage.ConversationStore
 import software.medusa.codefarm.backend.storage.Database
-import software.medusa.codefarm.backend.storage.FileStore
 import software.medusa.codefarm.backend.storage.JobStore
+import software.medusa.codefarm.backend.storage.TaskStore
 import software.medusa.codefarm.backend.storage.TestDatabase
 import software.medusa.codefarm.backend.storage.ToolCall
 import software.medusa.codefarm.backend.storage.ToolCallFunction
 
 private val longLease = Duration.ofMinutes(1)
 
+/** Sandboxes whose daemons run in the test's process, each in a temporary workspace. */
+private class InProcessSandboxes(private val workerUrl: URI) : SandboxProvider {
+  val running = ConcurrentHashMap<String, Pair<String, SandboxHandle>>()
+
+  var started = 0
+
+  override fun tokenOf(name: String) = running[name]?.first
+
+  override fun start(name: String, token: String) {
+    started++
+    val workspace = Files.createTempDirectory("codefarm-test-sandbox-")
+    running[name] = token to SandboxStarter.start(workerUrl, token, workspace)
+  }
+
+  override fun delete(name: String) {
+    running.remove(name)?.second?.close()
+  }
+}
+
 /** Runs the agent by hand, with no worker loop, to stop it halfway. */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class AgentTest {
   private val llm = FakeLlm()
 
+  private val codeHost = LocalCodeHost().apply { create("acme/widget", mapOf("README.md" to "Hi")) }
+
   private val dataSource = Database.connect(TestDatabase.create()).also { Database.migrate(it) }
 
-  private val conversations = ConversationStore(dataSource)
+  private val tasks = TaskStore(dataSource)
 
   private val jobs = JobStore(dataSource)
+
+  private val server = HttpServer.create(InetSocketAddress("localhost", 0), 0)
+
+  private val provider = InProcessSandboxes(URI.create("http://localhost:${server.address.port}"))
+
+  private val sandboxes =
+      Sandboxes(provider).also {
+        server.createContext(SandboxApi.prefix, SandboxEndpoint(it))
+        server.executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()
+        server.start()
+      }
 
   private val agent =
       Agent(
           jobs,
           LlmClient(LlmSettings(apiKey = { "test-key" }, baseUrl = llm.baseUrl)),
-          Tools(FileStore(dataSource)),
+          sandboxes,
+          codeHost.codeHost,
           WorkerSettings(),
       )
 
   @AfterAll
   fun stop() {
+    server.stop(0)
     llm.close()
     dataSource.close()
+    codeHost.close()
   }
 
   @AfterTest fun reset() = llm.reset()
 
-  @Test
-  fun `carries on with a job whose worker stopped, from its last saved step`() {
-    val id = conversations.start("someone", "Sum", "What's 1 + 2?")
+  private fun create() =
+      tasks.create(
+          "someone",
+          "Read",
+          "Read https://github.com/acme/widget's README",
+          listOf("acme/widget"),
+      )
 
-    // The first worker saves the model's call of a tool, then stops before running it
+  @Test
+  fun `carries on with a job whose worker stopped, from its last saved step, in its sandbox`() {
+    val id = create()
+
+    // The first worker saves the model's call of a tool, then stops before running it, leaving
+    // the sandbox running
     val first = assertNotNull(jobs.claim(Duration.ofMillis(1)))
-    val call = ToolCall("call-1", ToolCallFunction("calculate", """{"expression":"1 + 2"}"""))
+    sandboxes.open(id, Cancellation()).use { sandbox ->
+      Tools(first, jobs.task(first), sandbox, codeHost.codeHost, jobs).prepare()
+      sandbox.writeFile("acme/widget/notes.txt", "Left by the first worker")
+    }
+    val call =
+        ToolCall(
+            "call-1",
+            ToolCallFunction(
+                "run",
+                """{"command":"cat README.md notes.txt","directory":"acme/widget"}""",
+            ),
+        )
     jobs.append(first, ChatMessage("assistant", null, listOf(call)), Duration.ofMillis(1))
     Thread.sleep(10)
 
@@ -63,27 +126,36 @@ class AgentTest {
     assertEquals(2, second.attempts)
     assertNull(jobs.claim(longLease))
 
-    llm.answers += textAnswer("Three")
+    llm.answers += textAnswer("Read")
     agent.run(second, Cancellation())
 
     // The first worker can't write anymore
     assertFalse(jobs.append(first, ChatMessage("assistant", "Late"), longLease))
 
-    val conversation = assertNotNull(conversations.conversation("someone", id))
-    assertEquals("done", conversation.job?.state)
+    val task = assertNotNull(tasks.task("someone", id))
+    assertEquals("done", task.job?.state)
     assertEquals(
-        listOf("What's 1 + 2?", null, "3", "Three"),
-        conversation.messages.map { it.content },
+        listOf(
+            "Read https://github.com/acme/widget's README",
+            null,
+            "Exit code 0\nHiLeft by the first worker",
+            "Read",
+        ),
+        task.messages.map { it.content },
     )
     assertEquals(1, llm.requests.size)
 
+    // One sandbox served both workers, and went once the job was over
+    assertEquals(1, provider.started)
+    assertTrue(provider.running.isEmpty())
+
     // Nobody else sees it
-    assertNull(conversations.conversation("someone else", id))
+    assertNull(tasks.task("someone else", id))
   }
 
   @Test
   fun `gives up on a job started too many times`() {
-    val id = conversations.start("someone", "Sum", "What's 1 + 2?")
+    val id = create()
 
     repeat(3) {
       val job = assertNotNull(jobs.claim(longLease))
@@ -99,8 +171,8 @@ class AgentTest {
 
     agent.run(job, Cancellation())
 
-    val conversation = assertNotNull(conversations.conversation("someone", id))
-    assertEquals("failed", conversation.job?.state)
+    val task = assertNotNull(tasks.task("someone", id))
+    assertEquals("failed", task.job?.state)
     assertEquals(0, llm.requests.size)
   }
 }

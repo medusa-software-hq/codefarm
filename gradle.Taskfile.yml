@@ -29,6 +29,12 @@ tasks:
     cmds:
       - ./gradlew :backend:service:gke:jibBuildTar :backend:worker:gke:jibBuildTar
 
+  sandboxImage:
+    desc: Build the sandbox image into Docker, as `codefarm-sandbox`
+    cmds:
+      - ./gradlew :backend:sandbox:image:installDist
+      - docker build --tag codefarm-sandbox backend/sandbox/image
+
   runStack:
     desc: Run the service, on port 8080, and the worker, on a fresh local database
     interactive: true

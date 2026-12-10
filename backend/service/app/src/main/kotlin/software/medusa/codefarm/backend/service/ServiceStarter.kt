@@ -2,8 +2,8 @@ package software.medusa.codefarm.backend.service
 
 import io.micronaut.context.ApplicationContext
 import io.micronaut.runtime.server.EmbeddedServer
-import software.medusa.codefarm.backend.storage.ConversationStore
 import software.medusa.codefarm.backend.storage.Database
+import software.medusa.codefarm.backend.storage.TaskStore
 
 /** The service, running; closing it stops it. */
 interface ServiceHandle : AutoCloseable {
@@ -14,7 +14,7 @@ interface ServiceHandle : AutoCloseable {
 /** Service starter. */
 data object ServiceStarter {
   /**
-   * Starts the service on [port] (0 for any free one), keeping conversations in the database at
+   * Starts the service on [port] (0 for any free one), keeping tasks in the database at
    * [databaseUrl], telling who calls by [callerSource], and waking the worker by [workerWake].
    *
    * The schema is brought up to date before the server listens, so no request meets a table that
@@ -39,7 +39,7 @@ data object ServiceStarter {
           .eagerInitSingletons(true)
           .singletons(
               CallerFilter(callerSource),
-              ConversationController(ConversationStore(dataSource), workerWake),
+              TaskController(TaskStore(dataSource), workerWake),
           )
           .properties(
               mapOf("micronaut.application.name" to "service", "micronaut.server.port" to port)

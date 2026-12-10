@@ -21,7 +21,7 @@ class IapCallerFilterTest {
   @Test
   fun `lets through the caller IAP names`() {
     val request =
-        HttpRequest.GET<Any>("/impl/api/conversations")
+        HttpRequest.GET<Any>("/impl/api/tasks")
             .header(iapUserIdHeader, "accounts.google.com:42")
             .header(iapUserEmailHeader, "accounts.google.com:person@example.com")
 
@@ -35,7 +35,7 @@ class IapCallerFilterTest {
   fun `refuses a request IAP names no caller for`() {
     val error =
         assertFailsWith<HttpClientResponseException> {
-          client.toBlocking().retrieve("/impl/api/conversations")
+          client.toBlocking().retrieve("/impl/api/tasks")
         }
 
     assertEquals(HttpStatus.FORBIDDEN, error.status)
@@ -44,7 +44,7 @@ class IapCallerFilterTest {
   @Test
   fun `refuses a request that names only an email`() {
     val request =
-        HttpRequest.GET<Any>("/impl/api/conversations")
+        HttpRequest.GET<Any>("/impl/api/tasks")
             .header(iapUserEmailHeader, "accounts.google.com:person@example.com")
 
     val error =

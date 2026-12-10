@@ -13,30 +13,37 @@ private val logger = LoggerFactory.getLogger(Agent::class.java)
 private const val partialIntervalMillis = 300L
 
 /**
- * Answers a conversation's latest message: asks the model, runs the tools it calls, and asks again
- * until it answers without calling any. Saves each step as it's done, so a job another worker takes
- * over carries on from the last saved step.
+ * Runs a task: opens its sandbox, brings its repositories in, then asks the model, runs the tools
+ * it calls in the sandbox, and asks again until it answers without calling any. Saves each step as
+ * it's done, so a job another worker takes over carries on from the last saved step, in the same
+ * sandbox. Deletes the sandbox once the job is over.
  */
 class Agent(
     private val jobStore: JobStore,
     private val llmClient: LlmClient,
-    private val tools: Tools,
+    private val sandboxes: Sandboxes,
+    private val codeHost: CodeHost,
     private val settings: WorkerSettings,
 ) {
   fun run(job: ClaimedJob, cancellation: Cancellation) {
-    if (job.attempts > settings.maxAttempts) {
-      jobStore.finish(
-          job,
-          "failed",
-          "The answer was started ${job.attempts - 1} times and never ended",
-      )
-      return
-    }
-
     try {
-      answer(job, cancellation)
+      if (job.attempts > settings.maxAttempts) {
+        jobStore.finish(
+            job,
+            "failed",
+            "The run was started ${job.attempts - 1} times and never ended",
+        )
+        return
+      }
+      runInSandbox(job, cancellation)
     } catch (_: CancelledException) {
       logger.info("Job {} was stopped", job.id)
+    } catch (exception: SandboxException) {
+      logger.warn("The sandbox of job {} failed", job.id, exception)
+      jobStore.finish(job, "failed", exception.message)
+    } catch (exception: CodeHostException) {
+      logger.warn("Reaching the code host failed in job {}", job.id, exception)
+      jobStore.finish(job, "failed", exception.message)
     } catch (_: LlmNotConfiguredException) {
       jobStore.finish(job, "failed", "The worker has no API key configured")
     } catch (exception: LlmFailedException) {
@@ -45,10 +52,26 @@ class Agent(
     } catch (exception: IOException) {
       logger.warn("Reaching the model failed in job {}", job.id, exception)
       jobStore.finish(job, "failed", "Reaching the model failed")
+    } finally {
+      // Given back or taken over, it carries on in the same sandbox
+      if (jobStore.isOver(job)) sandboxes.delete(job.taskId)
     }
   }
 
-  private fun answer(job: ClaimedJob, cancellation: Cancellation) {
+  private fun runInSandbox(job: ClaimedJob, cancellation: Cancellation) {
+    val task = jobStore.task(job)
+    sandboxes.open(job.taskId, cancellation).use { sandbox ->
+      val tools = Tools(job, task, sandbox, codeHost, jobStore)
+      tools.prepare()
+
+      val context =
+          "The task works on ${task.repositories.joinToString { "`${it.name}`" }}, " +
+              "on the branch `${task.branch}`."
+      answer(job, tools, context, cancellation)
+    }
+  }
+
+  private fun answer(job: ClaimedJob, tools: Tools, context: String, cancellation: Cancellation) {
     var steps = 0
 
     while (true) {
@@ -60,7 +83,7 @@ class Agent(
       if (pending.isNotEmpty()) {
         for (call in pending) {
           cancellation.throwIfCancelled()
-          val result = tools.call(job.conversationId, call)
+          val result = tools.call(call)
           save(job, ChatMessage("tool", result, toolCallId = call.id))
         }
         continue
@@ -79,7 +102,7 @@ class Agent(
       }
       steps++
 
-      val completion = complete(job, messages, cancellation)
+      val completion = complete(job, context, messages, cancellation)
       if (completion.content.isBlank() && completion.toolCalls.isEmpty()) {
         throw LlmFailedException("The model answered nothing")
       }
@@ -89,13 +112,14 @@ class Agent(
 
   private fun complete(
       job: ClaimedJob,
+      context: String,
       messages: List<ChatMessage>,
       cancellation: Cancellation,
   ): Completion {
     val written = StringBuilder()
     var savedAt = 0L
 
-    return llmClient.complete(messages, tools.definitions, cancellation) { piece ->
+    return llmClient.complete(context, messages, toolDefinitions, cancellation) { piece ->
       written.append(piece)
       val now = System.currentTimeMillis()
       if (now - savedAt >= partialIntervalMillis) {

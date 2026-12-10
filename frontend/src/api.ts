@@ -4,7 +4,7 @@ export type ToolCall = {
   readonly function: { readonly name: string; readonly arguments: string };
 };
 
-/** A message of a conversation, in the shape of OpenAI's chat completions API. */
+/** A message of a task's log, in the shape of OpenAI's chat completions API. */
 export type Message = {
   readonly role: 'user' | 'assistant' | 'tool';
   readonly content?: string;
@@ -12,39 +12,43 @@ export type Message = {
   readonly tool_call_id?: string;
 };
 
-export type ConversationSummary = {
+export type JobState = 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
+
+export type TaskSummary = {
   readonly id: string;
   readonly title: string;
   /** When it last changed, in milliseconds since the epoch. */
   readonly updatedAt: number;
-  /** Whether the agent is answering it. */
-  readonly busy: boolean;
+  /** How its latest run went. */
+  readonly state?: JobState | null;
 };
 
-export type JobState = 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
-
-/** How the latest answer of a conversation is going. */
+/** How the latest run of a task is going. */
 export type Job = {
   readonly state: JobState;
-  /** The answer being written. */
+  /** What the agent is writing. */
   readonly partial?: string;
   readonly error?: string;
 };
 
-/** A file the agent keeps for a conversation. */
-export type AgentFile = { readonly path: string; readonly content: string };
+/** A repository the task works on, as `owner/name` on GitHub, and its pull request, once opened. */
+export type Repository = { readonly name: string; readonly pullRequestUrl?: string | null };
 
-export type Conversation = {
+export type Task = {
   readonly id: string;
   readonly title: string;
+  readonly description: string;
+  /** The branch the task publishes to, in each of its repositories. */
+  readonly branch: string;
+  readonly repositories: readonly Repository[];
+  /** The agent's log: the description, any feedback, and what the agent did. */
   readonly messages: readonly Message[];
-  readonly files: readonly AgentFile[];
-  /** Its latest answer, if any was asked for. */
+  /** Its latest run. */
   readonly job: Job | null;
 };
 
-export const isBusy = (job: Job | null | undefined) =>
-  job?.state === 'queued' || job?.state === 'running';
+export const isRunning = (state: JobState | null | undefined) =>
+  state === 'queued' || state === 'running';
 
 /** Reads the service's error message, if its answer has one. */
 async function errorOf(response: Response): Promise<string> {
@@ -60,7 +64,7 @@ async function errorOf(response: Response): Promise<string> {
 }
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const response = await fetch(`/api/conversations${path}`, {
+  const response = await fetch(`/api/tasks${path}`, {
     method,
     ...(body === undefined
       ? {}
@@ -76,19 +80,20 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   ) as T;
 }
 
-export const listConversations = () => call<ConversationSummary[]>('GET', '');
+export const listTasks = () => call<TaskSummary[]>('GET', '');
 
-export const getConversation = (id: string) => call<Conversation>('GET', `/${id}`);
+export const getTask = (id: string) => call<Task>('GET', `/${id}`);
 
-/** Starts a conversation with its first message, which the agent then answers. */
-export const startConversation = async (content: string) =>
-  (await call<{ id: string }>('POST', '', { content })).id;
+/** Creates a task, working on the repositories its description links to, and runs it. */
+export const createTask = async (description: string) =>
+  (await call<{ id: string }>('POST', '', { description })).id;
 
-export const sendMessage = (id: string, content: string) =>
-  call<void>('POST', `/${id}/messages`, { content });
+/** Runs the task again, with feedback on what it did. */
+export const sendFeedback = (id: string, content: string) =>
+  call<void>('POST', `/${id}/feedback`, { content });
 
 export const retry = (id: string) => call<void>('POST', `/${id}/retry`);
 
 export const cancel = (id: string) => call<void>('POST', `/${id}/cancel`);
 
-export const deleteConversation = (id: string) => call<void>('DELETE', `/${id}`);
+export const deleteTask = (id: string) => call<void>('DELETE', `/${id}`);
