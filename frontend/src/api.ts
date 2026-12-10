@@ -43,17 +43,38 @@ export type TaskNode = {
 };
 
 /**
- * The person's cycle: while it's edited, its graph of tasks changes; once it runs, the graph is
- * frozen until it's done, or stopped, which takes it back to editing.
+ * Where a cycle is in the person's sequence: `past`; the current one, being edited, running, or
+ * done once all its tasks were published; or a draft of one to come. Only the current cycle runs,
+ * and a cycle's graph changes only while it's a draft or the current one being edited.
  */
-export type CycleState = 'editing' | 'running' | 'done';
+export type CycleState = 'past' | 'editing' | 'running' | 'done' | 'draft';
+
+/** A cycle of the person's sequence, as its list shows it. */
+export type CycleSummary = {
+  readonly id: string;
+  /** Where it is in the sequence, from 1. */
+  readonly number: number;
+  readonly state: CycleState;
+  /** How many tasks it has. */
+  readonly tasks: number;
+  /** How many of them were published. */
+  readonly published: number;
+};
 
 export type Cycle = {
   readonly id: string;
+  readonly number: number;
   readonly state: CycleState;
   /** Its tasks, in the order they were added. */
   readonly tasks: readonly TaskNode[];
 };
+
+/** Whether a cycle in [state] is the current one. */
+export const isCurrent = (state: CycleState) =>
+  state === 'editing' || state === 'running' || state === 'done';
+
+/** Whether a cycle in [state] has a graph that can change. */
+export const isEditable = (state: CycleState) => state === 'editing' || state === 'draft';
 
 /** A job of a task: a run of its agent, a review by an AI, or publishing it. */
 export type Job = {
@@ -146,20 +167,32 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   ) as T;
 }
 
-export const getCycle = () => call<Cycle>('GET', '/cycle');
+/** The person's cycles, in order, with a current one to edit if they had none. */
+export const listCycles = () => call<CycleSummary[]>('GET', '/cycles');
 
-/** Runs the cycle, starting its tasks as their dependencies are published. */
-export const runCycle = () => call<void>('POST', '/cycle/run');
+export const getCycle = (id: string) => call<Cycle>('GET', `/cycles/${id}`);
+
+/** Adds a draft cycle after the last, to plan what comes after the current one. */
+export const createCycle = async () => (await call<{ id: string }>('POST', '/cycles')).id;
+
+/** Deletes a draft cycle, with its tasks. */
+export const deleteCycle = (id: string) => call<void>('DELETE', `/cycles/${id}`);
+
+/** Runs the current cycle, starting its tasks as their dependencies are published. */
+export const runCycle = (id: string) => call<void>('POST', `/cycles/${id}/run`);
 
 /** Stops the running cycle, taking it back to editing, its tasks to drafts. */
-export const stopCycle = () => call<void>('POST', '/cycle/stop');
+export const stopCycle = (id: string) => call<void>('POST', `/cycles/${id}/stop`);
 
-/** Starts a new cycle once the last is done. */
-export const nextCycle = () => call<void>('POST', '/cycle/next');
+/**
+ * Starts the next cycle, once the current one isn't running: the current one becomes past, and the
+ * first draft current, or a new one.
+ */
+export const nextCycle = async () => (await call<{ id: string }>('POST', '/cycles/next')).id;
 
-/** Adds a draft task to the cycle being edited. */
-export const addTask = async (form: TaskForm) =>
-  (await call<{ id: string }>('POST', '/cycle/tasks', form)).id;
+/** Adds a draft task to a cycle whose graph can change. */
+export const addTask = async (cycle: string, form: TaskForm) =>
+  (await call<{ id: string }>('POST', `/cycles/${cycle}/tasks`, form)).id;
 
 export const editTask = (id: string, form: TaskForm) => call<void>('PUT', `/tasks/${id}`, form);
 

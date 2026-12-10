@@ -1,4 +1,4 @@
-import { type JobState, type Stage, isRunning } from './api.ts';
+import { type CycleState, type JobState, type Stage, isRunning } from './api.ts';
 
 /** What a task is doing, while a job of its stage runs. */
 const runningLabels: Record<Stage, string> = {
@@ -23,7 +23,7 @@ const idleLabels: Record<Stage, string> = {
 };
 
 /** How a task stands: its label, and the class of the dot that shows it. */
-export function status(
+function status(
   stage: Stage,
   state: JobState | null | undefined,
 ): { readonly label: string; readonly tone: string } {
@@ -41,3 +41,13 @@ export function status(
   }
   return { label: idleLabels[stage], tone: stage === 'published' ? 'done' : 'waiting' };
 }
+
+/** How a task of a cycle in [cycle] stands: a draft left in a past cycle is unfinished. */
+export const taskStatus = (
+  stage: Stage,
+  state: JobState | null | undefined,
+  cycle: CycleState,
+): { readonly label: string; readonly tone: string } =>
+  cycle === 'past' && stage === 'draft'
+    ? { label: 'Unfinished', tone: 'stopped' }
+    : status(stage, state);

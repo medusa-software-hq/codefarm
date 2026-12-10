@@ -6,6 +6,24 @@ import java.util.UUID
 /** How much of the task's ID names its branch: enough to tell a person's tasks apart. */
 internal const val branchIdLength = 8
 
+/**
+ * The state of a cycle: `past`; for the current one, `editing`, `running` or `done`; or `draft`,
+ * for one to come.
+ */
+internal object CycleStates {
+  const val past = "past"
+  const val editing = "editing"
+  const val running = "running"
+  const val done = "done"
+  const val draft = "draft"
+
+  /** The states of the current cycle. */
+  val current = setOf(editing, running, done)
+
+  /** The states of a cycle whose graph may change. */
+  val editable = setOf(editing, draft)
+}
+
 /** Writes what [draft] says of the task [id]. */
 internal fun writeDraft(connection: Connection, id: UUID, draft: TaskDraft) {
   connection.update(
@@ -31,38 +49,66 @@ internal fun writeDraft(connection: Connection, id: UUID, draft: TaskDraft) {
   }
 }
 
-/** The person's cycle and its state, creating one to edit if they have none. */
-internal fun cycleOf(connection: Connection, owner: String): Pair<UUID, String> {
-  // Two requests at once can't both create one
+/**
+ * Holds the person's cycles until the transaction ends, so two requests at once can't both change
+ * which is current.
+ */
+internal fun lockCycles(connection: Connection, owner: String) {
   connection.query("SELECT pg_advisory_xact_lock(hashtext(?))", owner) { true }
+}
+
+/** The person's current cycle and its state, creating one to edit if they have none. */
+internal fun currentCycleOf(connection: Connection, owner: String): Pair<UUID, String> {
+  lockCycles(connection, owner)
   return connection
       .query(
-          "SELECT id, state FROM cycles WHERE owner = ? ORDER BY created_at DESC LIMIT 1",
+          "SELECT id, state FROM cycles WHERE owner = ? AND state IN ('editing', 'running', 'done')",
           owner,
       ) {
         it.getObject("id", UUID::class.java) to it.getString("state")
       }
-      .singleOrNull() ?: (newCycle(connection, owner) to "editing")
+      .singleOrNull() ?: (newCycle(connection, owner, CycleStates.editing) to CycleStates.editing)
 }
 
-internal fun newCycle(connection: Connection, owner: String): UUID {
+/** Adds a cycle in [state] after the person's last. */
+internal fun newCycle(connection: Connection, owner: String, state: String): UUID {
   val id = UUID.randomUUID()
-  connection.update("INSERT INTO cycles (id, owner, state) VALUES (?, ?, 'editing')", id, owner)
+  connection.update(
+      """
+      INSERT INTO cycles (id, owner, state, position)
+      SELECT ?, ?, ?, coalesce(max(position), 0) + 1 FROM cycles WHERE owner = ?
+      """,
+      id,
+      owner,
+      state,
+      owner,
+  )
   return id
 }
 
-/** The state of the cycle the person's task [id] is in, if they have such a task. */
+/** The state of the person's cycle [id], if they have it, holding it until the transaction ends. */
 internal fun cycleStateOf(connection: Connection, owner: String, id: UUID): String? =
+    connection
+        .query("SELECT state FROM cycles WHERE id = ? AND owner = ? FOR UPDATE", id, owner) {
+          it.getString(1)
+        }
+        .singleOrNull()
+
+/**
+ * The cycle the person's task [id] is in, and its state, if they have such a task, holding the
+ * cycle until the transaction ends.
+ */
+internal fun cycleOfTask(connection: Connection, owner: String, id: UUID): Pair<UUID, String>? =
     connection
         .query(
             """
-            SELECT c.state FROM tasks t JOIN cycles c ON c.id = t.cycle_id
+            SELECT c.id, c.state FROM tasks t JOIN cycles c ON c.id = t.cycle_id
             WHERE t.id = ? AND t.owner = ? FOR UPDATE OF c
             """,
             id,
             owner,
         ) {
-          it.getString(1)
+          it.getObject("id", UUID::class.java) to it.getString("state")
         }
         .singleOrNull()
 
@@ -83,3 +129,54 @@ internal fun dependsOnTransitively(connection: Connection, from: UUID, to: UUID)
           true
         }
         .isNotEmpty()
+
+/** The tasks of the cycle [id], as its graph shows them. */
+internal fun tasksOf(connection: Connection, id: UUID): List<TaskNode> {
+  val dependencies =
+      connection
+          .query(
+              """
+              SELECT d.task_id, d.depends_on FROM task_dependencies d
+              JOIN tasks t ON t.id = d.task_id WHERE t.cycle_id = ?
+              """,
+              id,
+          ) {
+            it.getObject(1, UUID::class.java) to it.getObject(2, UUID::class.java)
+          }
+          .groupBy({ it.first }, { it.second })
+  return connection.query(
+      """
+      SELECT t.id, t.title, t.stage,
+        (SELECT j.state FROM jobs j WHERE j.task_id = t.id ORDER BY j.id DESC LIMIT 1) AS state
+      FROM tasks t WHERE t.cycle_id = ? ORDER BY t.created_at, t.id
+      """,
+      id,
+  ) {
+    val taskId = it.getObject("id", UUID::class.java)
+    TaskNode(
+        taskId,
+        it.getString("title"),
+        it.getString("stage"),
+        it.getString("state"),
+        dependencies[taskId].orEmpty(),
+    )
+  }
+}
+
+/**
+ * Stops the tasks of the cycle [id]: cancels their jobs, and takes those that weren't published
+ * back to drafts, which carry on where they left off when they run again.
+ */
+internal fun stopTasks(connection: Connection, id: UUID) {
+  connection.update(
+      """
+      UPDATE jobs SET state = 'cancelled', partial = NULL, step = NULL, updated_at = now()
+      WHERE state IN $activeStates AND task_id IN (SELECT id FROM tasks WHERE cycle_id = ?)
+      """,
+      id,
+  )
+  connection.update(
+      "UPDATE tasks SET stage = 'draft' WHERE cycle_id = ? AND stage <> 'published'",
+      id,
+  )
+}

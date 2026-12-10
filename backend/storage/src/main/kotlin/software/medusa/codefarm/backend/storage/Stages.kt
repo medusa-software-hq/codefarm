@@ -4,13 +4,15 @@ import java.sql.Connection
 import java.util.UUID
 
 /**
- * What a task is doing. It's a draft while its cycle is edited. Once the cycle runs, it waits for
- * the tasks it depends on to be published, then its agent works on it until it submits work, which
- * an AI reviews if the task asks for it, then its person if it asks for that, and which is then
- * published. A review that asks for changes sends the task back to its agent, with the feedback.
+ * What a task is doing. It's a draft while its cycle is a draft, or the current one being edited,
+ * and stays one, unfinished, if its cycle became past before it was published. Once the cycle runs,
+ * it waits for the tasks it depends on to be published, then its agent works on it until it submits
+ * work, which an AI reviews if the task asks for it, then its person if it asks for that, and which
+ * is then published. A review that asks for changes sends the task back to its agent, with the
+ * feedback.
  */
 enum class Stage(val id: String, val jobKind: String?) {
-  /** Its cycle is being edited, and so may it be. */
+  /** Its cycle is being edited, and so may it be; or it was left unfinished in a past cycle. */
   Draft("draft", null),
   /** It waits for the tasks it depends on to be published. */
   Waiting("waiting", null),
