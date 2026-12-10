@@ -123,61 +123,60 @@ class TaskStore(
         }
       }
 
-  fun task(owner: String, id: UUID): TaskView? =
-      dataSource.connection.use { connection ->
-        val task =
-            connection
-                .query(
-                    """
+  fun task(owner: String, id: UUID): TaskView? = dataSource.snapshot { connection ->
+    val task =
+        connection
+            .query(
+                """
                     SELECT title, description, branch, ai_review, human_review, stage FROM tasks
                     WHERE id = ? AND owner = ?
                     """,
-                    id,
-                    owner,
-                ) {
-                  TaskView(
-                      id,
-                      it.getString("title"),
-                      it.getString("description"),
-                      it.getString("branch"),
-                      it.getBoolean("ai_review"),
-                      it.getBoolean("human_review"),
-                      it.getString("stage"),
-                      emptyList(),
-                      emptyList(),
-                      emptyList(),
-                      emptyList(),
-                  )
-                }
-                .singleOrNull() ?: return null
+                id,
+                owner,
+            ) {
+              TaskView(
+                  id,
+                  it.getString("title"),
+                  it.getString("description"),
+                  it.getString("branch"),
+                  it.getBoolean("ai_review"),
+                  it.getBoolean("human_review"),
+                  it.getString("stage"),
+                  emptyList(),
+                  emptyList(),
+                  emptyList(),
+                  emptyList(),
+              )
+            }
+            .singleOrNull() ?: return@snapshot null
 
-        val logs = messageRows.ofTask(connection, id)
-        val jobs =
-            connection.query(
-                """
+    val logs = messageRows.ofTask(connection, id)
+    val jobs =
+        connection.query(
+            """
                 SELECT id, kind, state, partial, step, error, approved FROM jobs
                 WHERE task_id = ? ORDER BY id
                 """,
-                id,
-            ) {
-              JobView(
-                  it.getString("kind"),
-                  it.getString("state"),
-                  it.getString("partial"),
-                  it.getString("step"),
-                  it.getString("error"),
-                  it.getObject("approved") as Boolean?,
-                  logs[it.getLong("id")].orEmpty(),
-              )
-            }
+            id,
+        ) {
+          JobView(
+              it.getString("kind"),
+              it.getString("state"),
+              it.getString("partial"),
+              it.getString("step"),
+              it.getString("error"),
+              it.getObject("approved") as Boolean?,
+              logs[it.getLong("id")].orEmpty(),
+          )
+        }
 
-        task.copy(
-            repositories = repositoriesOf(connection, id),
-            dependsOn = linksOf(connection, "d.task_id = ?", "d.depends_on", id),
-            dependents = linksOf(connection, "d.depends_on = ?", "d.task_id", id),
-            jobs = jobs,
-        )
-      }
+    task.copy(
+        repositories = repositoriesOf(connection, id),
+        dependsOn = linksOf(connection, "d.task_id = ?", "d.depends_on", id),
+        dependents = linksOf(connection, "d.depends_on = ?", "d.task_id", id),
+        jobs = jobs,
+    )
+  }
 
   /**
    * Creates a task as [draft] says, submitting to a branch of its own. Once the tasks it depends on

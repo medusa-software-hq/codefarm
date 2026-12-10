@@ -9,8 +9,24 @@ import javax.sql.DataSource
 /** Runs [block] in a transaction, committed if it returns and rolled back if it throws. */
 fun <T> DataSource.transaction(block: (Connection) -> T): T = connection.use { connection ->
   connection.autoCommit = false
+  transact(connection, block)
+}
+
+/**
+ * Runs [block] on one snapshot of the database, so what it reads in several queries agrees, e.g. a
+ * task's stage with its jobs while the worker moves it on.
+ */
+fun <T> DataSource.snapshot(block: (Connection) -> T): T = connection.use { connection ->
+  connection.autoCommit = false
+  // The pool sets it back as the connection returns
+  connection.transactionIsolation = Connection.TRANSACTION_REPEATABLE_READ
+  connection.isReadOnly = true
+  transact(connection, block)
+}
+
+private fun <T> transact(connection: Connection, block: (Connection) -> T): T {
   var committed = false
-  try {
+  return try {
     block(connection).also {
       connection.commit()
       committed = true
