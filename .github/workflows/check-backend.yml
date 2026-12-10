@@ -28,5 +28,5 @@ jobs:
       - name: Build
         run: ./gradlew build
 
-      - name: Build the service's image
-        run: ./gradlew :backend:origin:service:jibBuildTar
+      - name: Build the images
+        run: ./gradlew :backend:service:gke:jibBuildTar :backend:worker:gke:jibBuildTar

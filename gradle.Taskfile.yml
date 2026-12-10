@@ -24,13 +24,13 @@ tasks:
     cmds:
       - ./gradlew ktfmtFormat
 
-  serviceImage:
-    desc: Build the service's image into backend/origin/service/build/jib-image.tar
+  images:
+    desc: Build the service's and the worker's images into backend/*/gke/build/jib-image.tar
     cmds:
-      - ./gradlew :backend:origin:service:jibBuildTar
+      - ./gradlew :backend:service:gke:jibBuildTar :backend:worker:gke:jibBuildTar
 
-  runService:
-    desc: Run the service locally, on port 8080
+  runStack:
+    desc: Run the service, on port 8080, and the worker, on a fresh local database
     interactive: true
     cmds:
-      - ./gradlew :backend:origin:service:run --console=plain
+      - ./gradlew :backend:local-stack:run --console=plain

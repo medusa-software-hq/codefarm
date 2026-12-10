@@ -27,6 +27,11 @@ subprojects {
 
     tasks.named("check") { dependsOn(tasks.named("ktfmtCheck")) }
 
+    // Named by the whole path, as several modules share a last name, like `app`
+    extensions.configure<BasePluginExtension> {
+      archivesName = path.removePrefix(":").replace(':', '-')
+    }
+
     extensions.configure<JavaPluginExtension> {
       toolchain { languageVersion = JavaLanguageVersion.of(javaVersion) }
     }

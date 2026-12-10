@@ -11,7 +11,7 @@ ktfmt = "0.27.0"
 micronaut-plugin = "5.0.2"
 
 [libraries]
-# A real PostgreSQL for the tests, run from binaries rather than a container
+# A real PostgreSQL for the tests and the local stack, run from binaries rather than a container
 embedded-postgres = { module = "io.zonky.test:embedded-postgres", version.ref = "embedded-postgres" }
 embedded-postgres-binaries-bom = { module = "io.zonky.test.postgres:embedded-postgres-binaries-bom", version.ref = "embedded-postgres-binaries" }
 kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }
