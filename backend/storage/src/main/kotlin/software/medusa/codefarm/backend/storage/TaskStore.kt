@@ -53,6 +53,9 @@ data class TaskRepository(
     val pullRequestUrl: String?,
 )
 
+/** Another task, related to the one seen. */
+@Serdeable data class TaskLink(val id: UUID, val title: String, val stage: String)
+
 // With its lists even when they're empty
 @Serdeable
 @JsonInclude(JsonInclude.Include.ALWAYS)
@@ -66,15 +69,33 @@ data class TaskView(
     val aiReview: Boolean,
     /** Whether its person reviews its work before it's published, after any AI review. */
     val humanReview: Boolean,
-    /** `work`, `ai_review`, `human_review`, `publish` or `published`, as [Stage] says. */
+    /**
+     * `waiting`, `work`, `ai_review`, `human_review`, `publish` or `published`, as [Stage] says.
+     */
     val stage: String,
     val repositories: List<TaskRepository>,
+    /** The tasks it depends on, whose work it builds on once it's published. */
+    val dependsOn: List<TaskLink>,
+    /** The tasks that depend on it. */
+    val dependents: List<TaskLink>,
     /** Its jobs, in order: its agent's runs, its reviews, and publishing it. */
     val jobs: List<JobView>,
 )
 
 /** The states of a job that's not over, which a task has one of at most. */
 const val activeStates = "('queued', 'running')"
+
+/**
+ * A task to create: its [title] and [description], the [repositories] it works on, the [reviews]
+ * its work goes through before it's published, and the tasks it [dependsOn].
+ */
+data class TaskDraft(
+    val title: String,
+    val description: String,
+    val repositories: List<String>,
+    val reviews: Reviews,
+    val dependsOn: List<UUID>,
+)
 
 /** Keeps the people's tasks, each seen only by whoever created it. */
 class TaskStore(
@@ -124,6 +145,8 @@ class TaskStore(
                       it.getString("stage"),
                       emptyList(),
                       emptyList(),
+                      emptyList(),
+                      emptyList(),
                   )
                 }
                 .singleOrNull() ?: return null
@@ -148,37 +171,43 @@ class TaskStore(
               )
             }
 
-        task.copy(repositories = repositoriesOf(connection, id), jobs = jobs)
+        task.copy(
+            repositories = repositoriesOf(connection, id),
+            dependsOn = linksOf(connection, "d.task_id = ?", "d.depends_on", id),
+            dependents = linksOf(connection, "d.depends_on = ?", "d.task_id", id),
+            jobs = jobs,
+        )
       }
 
   /**
-   * Creates a task working on [repositories], submitting to a branch of its own, reviewed as
-   * [reviews] says before it's published, with a job to run it, whose log starts with its
-   * description.
+   * Creates a task as [draft] says, submitting to a branch of its own. Once the tasks it depends on
+   * are published, which they may be already, a job of its agent's work starts it, whose log starts
+   * with its description. Answers null, creating nothing, if the owner has no task it depends on.
    */
-  fun create(
-      owner: String,
-      title: String,
-      description: String,
-      repositories: List<String>,
-      reviews: Reviews,
-  ): UUID = dataSource.transaction { connection ->
+  fun create(owner: String, draft: TaskDraft): UUID? =
+      try {
+        dataSource.transaction { connection -> insert(connection, owner, draft) }
+      } catch (_: MissingDependencyException) {
+        null
+      }
+
+  private fun insert(connection: Connection, owner: String, draft: TaskDraft): UUID {
     val id = UUID.randomUUID()
     connection.update(
         """
-            INSERT INTO tasks (id, owner, title, description, branch, ai_review, human_review, stage)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """,
+        INSERT INTO tasks (id, owner, title, description, branch, ai_review, human_review, stage)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """,
         id,
         owner,
-        title,
-        description,
+        draft.title,
+        draft.description,
         "codefarm/task-${id.toString().take(branchIdLength)}",
-        reviews.ai,
-        reviews.human,
-        Stage.Work.id,
+        draft.reviews.ai,
+        draft.reviews.human,
+        Stage.Waiting.id,
     )
-    repositories.forEachIndexed { position, repository ->
+    draft.repositories.forEachIndexed { position, repository ->
       connection.update(
           "INSERT INTO task_repositories (task_id, position, repository) VALUES (?, ?, ?)",
           id,
@@ -186,9 +215,22 @@ class TaskStore(
           repository,
       )
     }
-    val job = checkNotNull(enter(connection, id, Stage.Work))
-    messageRows.insert(connection, job, ChatMessage("user", description))
-    id
+    for (dependency in draft.dependsOn.distinct()) {
+      val added =
+          connection.update(
+              """
+              INSERT INTO task_dependencies (task_id, depends_on)
+              SELECT ?, id FROM tasks WHERE id = ? AND owner = ?
+              """,
+              id,
+              dependency,
+              owner,
+          )
+      // Rolls back what was written
+      if (added == 0) throw MissingDependencyException()
+    }
+    if (isUnblocked(connection, id)) start(connection, id, messageRows)
+    return id
   }
 
   /** What came of asking to move a task on. */
@@ -206,7 +248,9 @@ class TaskStore(
    * again with it.
    */
   fun addFeedback(owner: String, id: UUID, content: String): QueueResult =
-      moveOn(owner, id) { connection, _ ->
+      moveOn(owner, id) { connection, stage ->
+        // Its agent starts once the tasks it depends on are published
+        if (stage == Stage.Waiting) return@moveOn QueueResult.WrongStage
         val job = checkNotNull(enter(connection, id, Stage.Work))
         messageRows.insert(connection, job, ChatMessage("user", content))
         QueueResult.Queued
@@ -242,10 +286,13 @@ class TaskStore(
         ) > 0
       }
 
-  fun delete(owner: String, id: UUID): Boolean =
-      dataSource.connection.use { connection ->
-        connection.update("DELETE FROM tasks WHERE id = ? AND owner = ?", id, owner) > 0
-      }
+  /** Deletes a task, starting the tasks that waited only for it. */
+  fun delete(owner: String, id: UUID): Boolean = dataSource.transaction { connection ->
+    val dependents = dependentsOf(connection, id)
+    val deleted = connection.update("DELETE FROM tasks WHERE id = ? AND owner = ?", id, owner) > 0
+    if (deleted) startUnblocked(connection, dependents, messageRows)
+    deleted
+  }
 
   /** Moves a task that isn't running on with [block], given its stage. */
   private fun moveOn(
@@ -271,6 +318,9 @@ class TaskStore(
   }
 }
 
+/** A task depends on one its owner has no such task as. */
+private class MissingDependencyException : RuntimeException()
+
 /** How much of the task's ID names its branch: enough to tell a person's tasks apart. */
 private const val branchIdLength = 8
 
@@ -289,4 +339,23 @@ fun repositoriesOf(connection: Connection, taskId: UUID): List<TaskRepository> =
           it.getString("description"),
           it.getString("pull_request_url"),
       )
+    }
+
+/**
+ * The tasks the dependencies matching [condition] lead to, through [other], in the order created.
+ */
+private fun linksOf(
+    connection: Connection,
+    condition: String,
+    other: String,
+    taskId: UUID,
+): List<TaskLink> =
+    connection.query(
+        """
+        SELECT t.id, t.title, t.stage FROM task_dependencies d JOIN tasks t ON t.id = $other
+        WHERE $condition ORDER BY t.created_at
+        """,
+        taskId,
+    ) {
+      TaskLink(it.getObject("id", UUID::class.java), it.getString("title"), it.getString("stage"))
     }

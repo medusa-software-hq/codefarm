@@ -3,9 +3,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   type Job,
   type JobState,
-  type Reviews,
   type Stage,
   type Task,
+  type TaskLink,
+  type TaskOptions,
   type TaskSummary,
   type ToolCall,
   approve,
@@ -29,6 +30,7 @@ const messageOf = (error: unknown) => (error instanceof Error ? error.message : 
 
 /** What a task is doing, while a job of its stage runs. */
 const runningLabels: Record<Stage, string> = {
+  waiting: 'Waiting for its dependencies',
   work: 'Working',
   ai_review: 'AI review',
   human_review: 'Your review',
@@ -38,11 +40,22 @@ const runningLabels: Record<Stage, string> = {
 
 /** What a task waits for, once its stage's job is done, or as it waits for the person. */
 const idleLabels: Record<Stage, string> = {
+  waiting: 'Waiting for its dependencies',
   work: 'Waiting for feedback',
   ai_review: 'AI review',
   human_review: 'Your review',
   publish: 'Publishing',
   published: 'Published',
+};
+
+/** Where another task is, as it reads beside its title. */
+const stageLabels: Record<Stage, string> = {
+  waiting: 'waiting',
+  work: 'in progress',
+  ai_review: 'in AI review',
+  human_review: 'in your review',
+  publish: 'publishing',
+  published: 'published',
 };
 
 /** How a task stands: its label, and the class of the dot that shows it. */
@@ -139,9 +152,9 @@ export function App() {
     }
   };
 
-  const create = (description: string, reviews: Reviews) =>
+  const create = (description: string, options: TaskOptions) =>
     act(async () => {
-      setActiveId(await createTask(description, reviews));
+      setActiveId(await createTask(description, options));
       await refreshList();
     });
 
@@ -198,12 +211,15 @@ export function App() {
       </aside>
       <main className="task">
         {activeId === null ? (
-          <NewTask onCreate={(description, reviews) => void create(description, reviews)} />
+          <NewTask
+            tasks={summaries}
+            onCreate={(description, options) => void create(description, options)}
+          />
         ) : active === null ? (
           <div className="log empty" />
         ) : (
           <>
-            <TaskHeader task={active} />
+            <TaskHeader task={active} onOpen={setActiveId} />
             <Log jobs={active.jobs} />
             {latestOf(active)?.state === 'failed' && (
               <p className="failure">{latestOf(active)?.error ?? 'The job failed.'}</p>
@@ -246,7 +262,13 @@ function reviewsOf(task: Task): string {
   return 'Published as soon as it’s submitted';
 }
 
-function TaskHeader({ task }: { readonly task: Task }) {
+function TaskHeader({
+  task,
+  onOpen,
+}: {
+  readonly task: Task;
+  readonly onOpen: (id: string) => void;
+}) {
   const { label, tone } = status(task.stage, latestOf(task)?.state);
   return (
     <header className="task-header">
@@ -277,7 +299,38 @@ function TaskHeader({ task }: { readonly task: Task }) {
       <p className="muted">
         Submits to <code>{task.branch}</code>. {reviewsOf(task)}.
       </p>
+      <Links label="Depends on" links={task.dependsOn} onOpen={onOpen} />
+      <Links label="Needed by" links={task.dependents} onOpen={onOpen} />
     </header>
+  );
+}
+
+/** Tasks related to the one seen, each with how it stands, opening it when chosen. */
+function Links({
+  label,
+  links,
+  onOpen,
+}: {
+  readonly label: string;
+  readonly links: readonly TaskLink[];
+  readonly onOpen: (id: string) => void;
+}) {
+  if (links.length === 0) {
+    return null;
+  }
+  return (
+    <p className="links">
+      {label}:{' '}
+      {links.map((link, index) => (
+        <span key={link.id}>
+          {index > 0 && ', '}
+          <button type="button" className="link" onClick={() => onOpen(link.id)}>
+            {link.title}
+          </button>{' '}
+          <span className="muted">({stageLabels[link.stage]})</span>
+        </span>
+      ))}
+    </p>
   );
 }
 
@@ -454,13 +507,17 @@ function Review({ task, onApprove }: { readonly task: Task; readonly onApprove: 
 }
 
 function NewTask({
+  tasks,
   onCreate,
 }: {
-  readonly onCreate: (description: string, reviews: Reviews) => void;
+  /** The tasks it may depend on. */
+  readonly tasks: readonly TaskSummary[];
+  readonly onCreate: (description: string, options: TaskOptions) => void;
 }) {
   const [description, setDescription] = useState('');
   const [aiReview, setAiReview] = useState(false);
   const [humanReview, setHumanReview] = useState(false);
+  const [dependsOn, setDependsOn] = useState<readonly string[]>([]);
 
   return (
     <form
@@ -468,7 +525,7 @@ function NewTask({
       onSubmit={(event) => {
         event.preventDefault();
         if (description.trim() !== '') {
-          onCreate(description.trim(), { aiReview, humanReview });
+          onCreate(description.trim(), { aiReview, humanReview, dependsOn });
         }
       }}
     >
@@ -503,6 +560,27 @@ function NewTask({
           Let me review it before it&apos;s published
         </label>
       </div>
+      {tasks.length > 0 && (
+        <fieldset className="options">
+          <legend>Depends on: it starts once these are published, building on their work</legend>
+          {tasks.map((task) => (
+            <label key={task.id}>
+              <input
+                type="checkbox"
+                checked={dependsOn.includes(task.id)}
+                onChange={(event) =>
+                  setDependsOn((current) =>
+                    event.target.checked
+                      ? [...current, task.id]
+                      : current.filter((id) => id !== task.id),
+                  )
+                }
+              />{' '}
+              {task.title} <span className="muted">({stageLabels[task.stage]})</span>
+            </label>
+          ))}
+        </fieldset>
+      )}
       <button type="submit" disabled={description.trim() === ''}>
         Run
       </button>
@@ -524,6 +602,14 @@ function Feedback({
 }) {
   const [text, setText] = useState('');
   const state = latestOf(task)?.state;
+
+  if (task.stage === 'waiting') {
+    return (
+      <div className="composer muted">
+        Its agent starts once the tasks it depends on are published.
+      </div>
+    );
+  }
 
   if (isRunning(state)) {
     return (

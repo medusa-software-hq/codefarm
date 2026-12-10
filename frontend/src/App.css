@@ -288,3 +288,23 @@ button {
   flex-direction: column;
   gap: 0.375rem;
 }
+
+.links {
+  font-size: 0.85rem;
+}
+
+button.link {
+  border: none;
+  background: none;
+  padding: 0;
+  color: LinkText;
+  text-decoration: underline;
+}
+
+fieldset.options {
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  max-height: 12rem;
+  overflow-y: auto;
+}

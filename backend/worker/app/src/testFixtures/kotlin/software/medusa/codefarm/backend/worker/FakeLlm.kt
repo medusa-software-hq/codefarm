@@ -4,6 +4,7 @@ import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
 
 /** A streamed completion that says [text], the way OpenRouter sends one. */
 fun textAnswer(vararg pieces: String): String = buildString {
@@ -40,6 +41,10 @@ fun toolCallAnswer(id: String, name: String, arguments: String): String {
   }
 }
 
+private const val resetWaitSteps = 100
+
+private const val resetWaitStepMillis = 50L
+
 /** Stands in for the model's API, answering with the [answers] queued, in order. */
 class FakeLlm : AutoCloseable {
   val requests = ConcurrentLinkedQueue<String>()
@@ -51,25 +56,38 @@ class FakeLlm : AutoCloseable {
   /** Holds answers back until it's opened, to look at a job while it runs. */
   @Volatile var gate = CountDownLatch(0)
 
+  /** How many questions are being answered. */
+  private val answering = AtomicInteger()
+
   private val server =
       HttpServer.create(InetSocketAddress("localhost", 0), 0).apply {
         executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()
         createContext("/v1/chat/completions") { exchange ->
-          requests += exchange.requestBody.readAllBytes().decodeToString()
-          gate.await()
+          answering.incrementAndGet()
+          try {
+            requests += exchange.requestBody.readAllBytes().decodeToString()
+            gate.await()
 
-          val body = (answers.poll() ?: textAnswer("No more answers")).toByteArray()
+            val body = (answers.poll() ?: textAnswer("No more answers")).toByteArray()
 
-          exchange.responseHeaders.add("Content-Type", "text/event-stream")
-          exchange.sendResponseHeaders(status, body.size.toLong())
-          exchange.responseBody.use { it.write(body) }
+            exchange.responseHeaders.add("Content-Type", "text/event-stream")
+            exchange.sendResponseHeaders(status, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+          } finally {
+            answering.decrementAndGet()
+          }
         }
         start()
       }
 
   val baseUrl = "http://localhost:${server.address.port}/v1"
 
+  /**
+   * Forgets the questions and answers, once those being answered are, so a question a stopped job
+   * asked can't take an answer meant for the next.
+   */
   fun reset() {
+    repeat(resetWaitSteps) { if (answering.get() > 0) Thread.sleep(resetWaitStepMillis) }
     requests.clear()
     answers.clear()
     status = 200

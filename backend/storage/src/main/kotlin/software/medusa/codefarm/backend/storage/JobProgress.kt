@@ -1,6 +1,8 @@
 package software.medusa.codefarm.backend.storage
 
+import java.sql.Connection
 import java.time.Duration
+import java.util.UUID
 import javax.sql.DataSource
 
 /** What the worker needs to know of the task a job runs. */
@@ -10,7 +12,14 @@ data class TaskToRun(
     val feedback: List<String>,
     val branch: String,
     val repositories: List<TaskRepository>,
+    /** The tasks it depends on, whose work its own builds on. */
+    val dependencies: List<Dependency>,
 )
+
+/**
+ * A task another depends on: its [title], and the [repositories] it submitted to, on its [branch].
+ */
+data class Dependency(val title: String, val branch: String, val repositories: List<String>)
 
 /**
  * What a job the worker holds reads of its task, and saves as it goes: the agent's steps and what
@@ -36,8 +45,30 @@ class JobProgress(
             feedback.mapNotNull { it.content },
             branch,
             repositoriesOf(connection, job.taskId),
+            dependenciesOf(connection, job.taskId),
         )
       }
+
+  private fun dependenciesOf(connection: Connection, taskId: UUID): List<Dependency> =
+      connection
+          .query(
+              """
+              SELECT t.id, t.title, t.branch FROM task_dependencies d
+              JOIN tasks t ON t.id = d.depends_on
+              WHERE d.task_id = ? ORDER BY t.created_at
+              """,
+              taskId,
+          ) {
+            Triple(
+                it.getObject("id", UUID::class.java),
+                it.getString("title"),
+                it.getString("branch"),
+            )
+          }
+          .map { (id, title, branch) ->
+            val submitted = repositoriesOf(connection, id).filter { it.title != null }
+            Dependency(title, branch, submitted.map { it.name })
+          }
 
   /**
    * Records that the agent submitted its work in [repository], to be published with [title] and

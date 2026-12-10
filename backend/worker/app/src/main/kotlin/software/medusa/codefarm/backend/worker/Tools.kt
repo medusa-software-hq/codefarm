@@ -156,8 +156,9 @@ class Tools(
 ) {
   /**
    * Brings each of the task's repositories into the sandbox, at `owner/name`, unless it's there,
-   * e.g. as the last worker left it: at the task's branch if work was submitted there, or the
-   * default branch, which `origin/HEAD` names, with the task's branch checked out.
+   * e.g. as the last worker left it, with the task's branch checked out and `origin/HEAD` naming
+   * the default branch. The task's branch is as work was last submitted to it, or, before any was,
+   * the default branch with the work of the tasks it depends on merged in.
    */
   fun prepare() {
     for (repository in task.repositories.map { it.name }) {
@@ -165,27 +166,29 @@ class Tools(
       if (present.exitCode == 0) continue
 
       onStep("Cloning $repository")
+      val dependencies =
+          task.dependencies.filter { repository in it.repositories }.map { it.branch }
       val bundle = Files.createTempFile("codefarm-", ".bundle")
       try {
-        val bundled = codeHost.bundle(repository, task.branch, bundle)
-        val start = if (bundled.hasBranch) task.branch else bundled.defaultBranch
+        val bundled = codeHost.bundle(repository, listOf(task.branch) + dependencies, bundle)
+        val submitted = task.branch in bundled.branches
         val inSandbox = "$transferDirectory/${repository.replace('/', '-')}.bundle"
         sandbox.copyIn(bundle, inSandbox)
+        val git = "git -C ${shellQuoted(repository)}"
         val cloned =
             sandbox.run(
                 listOf(
-                        "git clone --quiet --branch ${shellQuoted(start)} " +
-                            "${shellQuoted(inSandbox)} ${shellQuoted(repository)}",
-                        "git -C ${shellQuoted(repository)} checkout --quiet -B " +
-                            shellQuoted(task.branch),
-                        "git -C ${shellQuoted(repository)} symbolic-ref refs/remotes/origin/HEAD " +
+                        "git clone --quiet --branch " +
+                            shellQuoted(if (submitted) task.branch else bundled.defaultBranch) +
+                            " ${shellQuoted(inSandbox)} ${shellQuoted(repository)}",
+                        "$git checkout --quiet -B ${shellQuoted(task.branch)}",
+                        "$git symbolic-ref refs/remotes/origin/HEAD " +
                             shellQuoted("refs/remotes/origin/${bundled.defaultBranch}"),
                         // Commits are Codefarm's: it publishes them, crediting whoever asked
-                        "git -C ${shellQuoted(repository)} config user.name Codefarm",
-                        "git -C ${shellQuoted(repository)} config user.email $commitEmail",
-                        "git -C ${shellQuoted(repository)} config commit.gpgsign false",
-                        "git -C ${shellQuoted(repository)} remote set-url origin " +
-                            shellQuoted(codeHost.cloneUrl(repository)),
+                        "$git config user.name Codefarm",
+                        "$git config user.email $commitEmail",
+                        "$git config commit.gpgsign false",
+                        "$git remote set-url origin ${shellQuoted(codeHost.cloneUrl(repository))}",
                         "rm ${shellQuoted(inSandbox)}",
                     )
                     .joinToString(" && "),
@@ -194,9 +197,26 @@ class Tools(
         if (cloned.exitCode != 0) {
           throw SandboxException("Cloning `$repository` failed: ${cloned.output}")
         }
+        if (!submitted) merge(repository, dependencies.filter { it in bundled.branches })
       } finally {
         Files.deleteIfExists(bundle)
       }
+    }
+  }
+
+  /** Merges the work of the tasks it depends on, on their [branches], into the task's branch. */
+  private fun merge(repository: String, branches: List<String>) {
+    if (branches.isEmpty()) return
+    val merged =
+        sandbox.run(
+            "git -C ${shellQuoted(repository)} merge --quiet --no-edit " +
+                branches.joinToString(" ") { shellQuoted("origin/$it") },
+            timeout = commandTimeout,
+        )
+    if (merged.exitCode != 0) {
+      throw SandboxException(
+          "Merging the work of the tasks it depends on in `$repository` failed: ${merged.output}"
+      )
     }
   }
 

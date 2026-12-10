@@ -13,15 +13,20 @@ import io.micronaut.scheduling.annotation.ExecuteOn
 import io.micronaut.serde.annotation.Serdeable
 import java.util.UUID
 import software.medusa.codefarm.backend.storage.Reviews
+import software.medusa.codefarm.backend.storage.TaskDraft
 import software.medusa.codefarm.backend.storage.TaskStore
 import software.medusa.codefarm.backend.storage.TaskSummary
 
-/** A task to create: what to do, and the reviews its work goes through before it's published. */
+/**
+ * A task to create: what to do, the reviews its work goes through before it's published, and the
+ * tasks it depends on, whose work it waits for and builds on.
+ */
 @Serdeable
 data class NewTask(
     val description: String,
     val aiReview: Boolean = false,
     val humanReview: Boolean = false,
+    val dependsOn: List<UUID> = emptyList(),
 )
 
 @Serdeable data class Feedback(val content: String)
@@ -89,11 +94,14 @@ class TaskController(private val store: TaskStore, private val workerWake: Worke
     val id =
         store.create(
             request.owner,
-            titleOf(description),
-            description,
-            repositories,
-            Reviews(ai = task.aiReview, human = task.humanReview),
-        )
+            TaskDraft(
+                titleOf(description),
+                description,
+                repositories,
+                Reviews(ai = task.aiReview, human = task.humanReview),
+                task.dependsOn,
+            ),
+        ) ?: return HttpResponse.badRequest(ApiError("It depends on a task that isn't there"))
     workerWake.wake()
     return HttpResponse.created(Created(id))
   }
@@ -129,9 +137,13 @@ class TaskController(private val store: TaskStore, private val workerWake: Worke
     return HttpResponse.noContent<Any>()
   }
 
+  /** Deletes a task, which may start tasks that waited for it. */
   @Delete("/{id}")
-  fun delete(request: HttpRequest<*>, id: UUID): HttpResponse<*> =
-      if (store.delete(request.owner, id)) HttpResponse.noContent<Any>() else notFound()
+  fun delete(request: HttpRequest<*>, id: UUID): HttpResponse<*> {
+    if (!store.delete(request.owner, id)) return notFound()
+    workerWake.wake()
+    return HttpResponse.noContent<Any>()
+  }
 
   private fun queued(
       result: TaskStore.QueueResult,
