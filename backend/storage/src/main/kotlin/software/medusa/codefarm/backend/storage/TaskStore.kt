@@ -76,7 +76,8 @@ const val activeStates = "('queued', 'running')"
 
 /**
  * Keeps the people's tasks as they run, each seen only by whoever created it: what each did, and
- * what its person asks of it. [CycleStore] edits the graph they're in, and runs it.
+ * what its person asks of it. [TaskGraphStore] edits the graph they're in, and [CycleStore] runs
+ * it.
  */
 class TaskStore(
     private val dataSource: DataSource,
@@ -145,7 +146,7 @@ class TaskStore(
     Busy,
     /**
      * The task isn't at a stage the ask fits, e.g. approving work nobody asked to review, or its
-     * cycle isn't running.
+     * cycle isn't the current one, running or done.
      */
     WrongStage,
   }
@@ -194,8 +195,8 @@ class TaskStore(
       }
 
   /**
-   * Moves a task that isn't running on with [block], given its stage, if its cycle runs or ran: a
-   * cycle that's done runs again.
+   * Moves a task that isn't running on with [block], given its stage, if it's in the current cycle,
+   * which runs or ran: a cycle that's done runs again.
    */
   private fun moveOn(
       owner: String,
@@ -225,7 +226,9 @@ class TaskStore(
               it.getObject("id", UUID::class.java) to it.getString("state")
             }
             .single()
-    if (cycle.second == "editing" || stage == Stage.Draft) return@transaction QueueResult.WrongStage
+    if (cycle.second !in setOf(CycleStates.running, CycleStates.done) || stage == Stage.Draft) {
+      return@transaction QueueResult.WrongStage
+    }
 
     block(connection, stage).also {
       if (it == QueueResult.Queued) {

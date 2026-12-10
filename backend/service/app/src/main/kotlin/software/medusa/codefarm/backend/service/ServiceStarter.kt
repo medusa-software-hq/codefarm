@@ -5,6 +5,7 @@ import io.micronaut.runtime.server.EmbeddedServer
 import software.medusa.codefarm.backend.storage.CycleStore
 import software.medusa.codefarm.backend.storage.Database
 import software.medusa.codefarm.backend.storage.RepositoryStore
+import software.medusa.codefarm.backend.storage.TaskGraphStore
 import software.medusa.codefarm.backend.storage.TaskStore
 
 /** The service, running; closing it stops it. */
@@ -43,6 +44,7 @@ data object ServiceStarter {
               CallerFilter(callerSource),
               TaskController(TaskStore(dataSource), workerWake),
               CycleController(CycleStore(dataSource), workerWake),
+              TaskGraphController(TaskGraphStore(dataSource)),
               RepositoryController(RepositoryStore(dataSource)),
           )
           .properties(

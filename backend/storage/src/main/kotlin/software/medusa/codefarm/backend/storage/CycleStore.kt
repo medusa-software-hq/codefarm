@@ -2,7 +2,6 @@ package software.medusa.codefarm.backend.storage
 
 import com.fasterxml.jackson.annotation.JsonInclude
 import io.micronaut.serde.annotation.Serdeable
-import java.sql.Connection
 import java.util.UUID
 import javax.sql.DataSource
 
@@ -21,13 +20,29 @@ data class TaskNode(
     val dependsOn: List<UUID>,
 )
 
+/** A cycle of the person's sequence, as its list shows it. */
+@Serdeable
+data class CycleSummary(
+    val id: UUID,
+    /** Where it is in the sequence, from 1. */
+    val number: Int,
+    /** `past`; `editing`, `running` or `done` for the current cycle; or `draft` for one to come. */
+    val state: String,
+    /** How many tasks it has. */
+    val tasks: Int,
+    /** How many of them were published. */
+    val published: Int,
+)
+
 /** A cycle and its graph of tasks. */
 // With its lists even when they're empty
 @Serdeable
 @JsonInclude(JsonInclude.Include.ALWAYS)
 data class CycleView(
     val id: UUID,
-    /** `editing`, `running` or `done`. */
+    /** Where it is in the sequence, from 1. */
+    val number: Int,
+    /** As [CycleSummary.state] says. */
     val state: String,
     /** Its tasks, in the order they were added. */
     val tasks: List<TaskNode>,
@@ -45,9 +60,9 @@ data class TaskDraft(
     val reviews: Reviews,
 )
 
-/** What came of editing a cycle or running it. */
+/** What came of changing a cycle or its graph. */
 sealed interface CycleResult {
-  /** Done, to the task [id] if it's about one. */
+  /** Done, to the cycle or task [id] if it's about one. */
   data class Done(val id: UUID? = null) : CycleResult
 
   data object NotFound : CycleResult
@@ -55,229 +70,153 @@ sealed interface CycleResult {
   /** The cycle isn't in the state this needs, e.g. it runs, and its graph is frozen. */
   data class WrongState(val reason: String) : CycleResult
 
-  /** It would break the graph, as [reason] says. */
+  /** It would break the graph or the sequence, as [reason] says. */
   data class Invalid(val reason: String) : CycleResult
 }
 
-private const val frozen = "The cycle runs, so its graph can't change until it's done or stopped"
-
 /**
- * The people's cycles. Each person has one at a time: while it's edited, its tasks are drafts that
- * they add, change, connect and delete; running it starts the tasks whose dependencies are
- * published, and freezes its graph until all are published, or until it's stopped, which takes it
- * back to editing.
+ * The people's cycles. Each person has a sequence of them: the past ones, the current one, and
+ * drafts of those to come. A draft cycle, or the current one while it's edited, has a graph of
+ * draft tasks that [TaskGraphStore] changes. Only the current cycle runs: running it starts the
+ * tasks whose dependencies are published, and freezes its graph until all are published, or until
+ * it's stopped, which takes it back to editing. Once it's not running, starting the next cycle
+ * makes it past, and the first draft current.
  */
 class CycleStore(
     private val dataSource: DataSource,
     private val messageRows: MessageRows = MessageRows(),
 ) {
-  /** The person's cycle, with its graph; a new one being edited if they have none. */
-  fun current(owner: String): CycleView = dataSource.transaction { connection ->
-    val (id, state) = cycleOf(connection, owner)
-    val dependencies =
+  /** The person's cycles, in order; with one to edit if they have none. */
+  fun cycles(owner: String): List<CycleSummary> = dataSource.transaction { connection ->
+    currentCycleOf(connection, owner)
+    connection
+        .query(
+            """
+            SELECT c.id, c.state, count(t.id) AS tasks,
+              count(t.id) FILTER (WHERE t.stage = 'published') AS published
+            FROM cycles c LEFT JOIN tasks t ON t.cycle_id = c.id
+            WHERE c.owner = ? GROUP BY c.id ORDER BY c.position
+            """,
+            owner,
+        ) {
+          Triple(it.getObject("id", UUID::class.java), it.getString("state"), it.getInt("tasks")) to
+              it.getInt("published")
+        }
+        .mapIndexed { index, (cycle, published) ->
+          CycleSummary(cycle.first, index + 1, cycle.second, cycle.third, published)
+        }
+  }
+
+  /** The person's cycle [id], with its graph. */
+  fun cycle(owner: String, id: UUID): CycleView? = dataSource.snapshot { connection ->
+    val cycle =
         connection
             .query(
                 """
-                SELECT d.task_id, d.depends_on FROM task_dependencies d
-                JOIN tasks t ON t.id = d.task_id WHERE t.cycle_id = ?
+                SELECT state,
+                  (SELECT count(*) FROM cycles o WHERE o.owner = c.owner AND o.position <= c.position)
+                    AS number
+                FROM cycles c WHERE id = ? AND owner = ?
                 """,
                 id,
+                owner,
             ) {
-              it.getObject(1, UUID::class.java) to it.getObject(2, UUID::class.java)
+              it.getString("state") to it.getInt("number")
             }
-            .groupBy({ it.first }, { it.second })
-    val tasks =
-        connection.query(
-            """
-            SELECT t.id, t.title, t.stage,
-              (SELECT j.state FROM jobs j WHERE j.task_id = t.id ORDER BY j.id DESC LIMIT 1)
-                AS state
-            FROM tasks t WHERE t.cycle_id = ? ORDER BY t.created_at, t.id
-            """,
-            id,
-        ) {
-          val taskId = it.getObject("id", UUID::class.java)
-          TaskNode(
-              taskId,
-              it.getString("title"),
-              it.getString("stage"),
-              it.getString("state"),
-              dependencies[taskId].orEmpty(),
-          )
-        }
-    CycleView(id, state, tasks)
+            .singleOrNull() ?: return@snapshot null
+    CycleView(id, cycle.second, cycle.first, tasksOf(connection, id))
   }
 
-  /** Adds a draft task to the person's cycle being edited, submitting to a branch of its own. */
-  fun addTask(owner: String, draft: TaskDraft): CycleResult = dataSource.transaction { connection ->
-    val (cycle, state) = cycleOf(connection, owner)
-    if (state != "editing") return@transaction CycleResult.WrongState(frozen)
-    val repositories =
-        listedRepositories(connection, draft.repositories).getOrElse {
-          return@transaction CycleResult.Invalid(it.message.orEmpty())
-        }
-
-    val id = UUID.randomUUID()
-    connection.update(
-        """
-        INSERT INTO tasks (id, owner, cycle_id, title, description, branch, ai_review, human_review,
-          stage)
-        VALUES (?, ?, ?, '', '', ?, false, false, ?)
-        """,
-        id,
-        owner,
-        cycle,
-        "codefarm/task-${id.toString().take(branchIdLength)}",
-        Stage.Draft.id,
-    )
-    writeDraft(connection, id, draft.copy(repositories = repositories))
-    CycleResult.Done(id)
+  /** Adds a draft cycle after the person's last, to plan what comes after the current one. */
+  fun create(owner: String): CycleResult = dataSource.transaction { connection ->
+    currentCycleOf(connection, owner)
+    CycleResult.Done(newCycle(connection, owner, CycleStates.draft))
   }
 
-  /** Changes a draft task of the person's cycle being edited. */
-  fun editTask(owner: String, id: UUID, draft: TaskDraft): CycleResult =
-      editing(owner, id) { connection ->
-        listedRepositories(connection, draft.repositories)
-            .fold(
-                {
-                  writeDraft(connection, id, draft.copy(repositories = it))
-                  CycleResult.Done(id)
-                },
-                { CycleResult.Invalid(it.message.orEmpty()) },
-            )
-      }
-
-  /** Has a draft task of the person's cycle being edited depend on [dependsOn], of the same. */
-  fun setDependencies(owner: String, id: UUID, dependsOn: List<UUID>): CycleResult =
-      editing(owner, id) { connection ->
-        val cycle =
-            connection
-                .query("SELECT cycle_id FROM tasks WHERE id = ?", id) {
-                  it.getObject(1, UUID::class.java)
-                }
-                .single()
-        connection.update("DELETE FROM task_dependencies WHERE task_id = ?", id)
-        for (dependency in dependsOn.distinct()) {
-          val inCycle =
-              connection
-                  .query("SELECT 1 FROM tasks WHERE id = ? AND cycle_id = ?", dependency, cycle) {
-                    true
-                  }
-                  .isNotEmpty()
-          if (!inCycle)
-              return@editing CycleResult.Invalid("It may depend only on tasks of its cycle")
-          if (dependsOnTransitively(connection, dependency, id)) {
-            return@editing CycleResult.Invalid(
-                "That would make the tasks depend on each other in a loop"
-            )
-          }
-          connection.update(
-              "INSERT INTO task_dependencies (task_id, depends_on) VALUES (?, ?)",
-              id,
-              dependency,
-          )
-        }
-        CycleResult.Done(id)
-      }
-
-  /** Deletes a task of the person's cycle being edited. */
-  fun deleteTask(owner: String, id: UUID): CycleResult = dataSource.transaction { connection ->
+  /** Deletes a draft cycle of the person's, with its tasks. */
+  fun delete(owner: String, id: UUID): CycleResult = dataSource.transaction { connection ->
     when (cycleStateOf(connection, owner, id)) {
       null -> CycleResult.NotFound
-      "editing" -> {
-        connection.update("DELETE FROM tasks WHERE id = ?", id)
+      CycleStates.draft -> {
+        connection.update("DELETE FROM cycles WHERE id = ?", id)
         CycleResult.Done()
       }
-      else -> CycleResult.WrongState(frozen)
+      else -> CycleResult.WrongState("Only a draft cycle can be deleted")
     }
   }
 
   /**
-   * Runs the person's cycle being edited: starts each draft whose dependencies are published, the
-   * rest waiting for theirs, and freezes the graph.
+   * Runs the person's current cycle being edited: starts each draft whose dependencies are
+   * published, the rest waiting for theirs, and freezes the graph.
    */
-  fun run(owner: String): CycleResult = dataSource.transaction { connection ->
-    val (cycle, state) = cycleOf(connection, owner)
-    if (state != "editing")
-        return@transaction CycleResult.WrongState("The cycle isn't being edited")
+  fun run(owner: String, id: UUID): CycleResult = dataSource.transaction { connection ->
+    val (current, state) = currentCycleOf(connection, owner)
+    when {
+      cycleStateOf(connection, owner, id) == null -> return@transaction CycleResult.NotFound
+      current != id -> return@transaction CycleResult.WrongState("Only the current cycle runs")
+      state != CycleStates.editing ->
+          return@transaction CycleResult.WrongState("The cycle isn't being edited")
+    }
 
     val drafts =
         connection.query(
             "SELECT id FROM tasks WHERE cycle_id = ? AND stage = 'draft' ORDER BY created_at, id",
-            cycle,
+            id,
         ) {
           it.getObject(1, UUID::class.java)
         }
     if (drafts.isEmpty()) return@transaction CycleResult.Invalid("Add a task to run first")
 
-    connection.update("UPDATE cycles SET state = 'running' WHERE id = ?", cycle)
+    connection.update("UPDATE cycles SET state = 'running' WHERE id = ?", id)
     for (task in drafts) {
       if (isUnblocked(connection, task)) start(connection, task, messageRows)
       else enter(connection, task, Stage.Waiting)
     }
-    CycleResult.Done(cycle)
+    CycleResult.Done(id)
   }
 
-  /**
-   * Stops the person's running cycle: stops its tasks' jobs, and takes the cycle back to editing,
-   * its tasks that weren't published back to drafts, which carry on where they left off when it
-   * runs again.
-   */
-  fun stop(owner: String): CycleResult = dataSource.transaction { connection ->
-    val (cycle, state) = cycleOf(connection, owner)
-    if (state != "running") return@transaction CycleResult.WrongState("The cycle isn't running")
-
-    connection.update(
-        """
-        UPDATE jobs SET state = 'cancelled', partial = NULL, step = NULL, updated_at = now()
-        WHERE state IN $activeStates AND task_id IN (SELECT id FROM tasks WHERE cycle_id = ?)
-        """,
-        cycle,
-    )
-    connection.update(
-        "UPDATE tasks SET stage = 'draft' WHERE cycle_id = ? AND stage <> 'published'",
-        cycle,
-    )
-    connection.update("UPDATE cycles SET state = 'editing' WHERE id = ?", cycle)
-    CycleResult.Done(cycle)
-  }
-
-  /** Starts a new cycle, to edit, once the person's cycle is done. */
-  fun next(owner: String): CycleResult = dataSource.transaction { connection ->
-    val (_, state) = cycleOf(connection, owner)
-    if (state != "done") return@transaction CycleResult.WrongState("The cycle isn't done")
-    CycleResult.Done(newCycle(connection, owner))
-  }
-
-  /**
-   * Runs [block] on a draft task of the person's cycle being edited, rolling back what it wrote if
-   * it answers anything but done.
-   */
-  private fun editing(
-      owner: String,
-      id: UUID,
-      block: (Connection) -> CycleResult,
-  ): CycleResult =
-      try {
-        dataSource.transaction { connection ->
-          val stage =
-              connection
-                  .query("SELECT stage FROM tasks WHERE id = ? AND owner = ?", id, owner) {
-                    it.getString(1)
-                  }
-                  .singleOrNull()
-          when {
-            stage == null -> CycleResult.NotFound
-            cycleStateOf(connection, owner, id) != "editing" -> CycleResult.WrongState(frozen)
-            stage != Stage.Draft.id ->
-                CycleResult.WrongState("A task that was published can't change")
-            else -> block(connection).also { if (it !is CycleResult.Done) throw Rejected(it) }
-          }
-        }
-      } catch (rejected: Rejected) {
-        rejected.result
+  /** Stops the person's running cycle, taking it back to editing, as [stopTasks] says. */
+  fun stop(owner: String, id: UUID): CycleResult = dataSource.transaction { connection ->
+    when (cycleStateOf(connection, owner, id)) {
+      null -> CycleResult.NotFound
+      CycleStates.running -> {
+        stopTasks(connection, id)
+        connection.update("UPDATE cycles SET state = 'editing' WHERE id = ?", id)
+        CycleResult.Done(id)
       }
+      else -> CycleResult.WrongState("The cycle isn't running")
+    }
+  }
 
-  /** Ends an edit, rolling back what it wrote. */
-  private class Rejected(val result: CycleResult) : RuntimeException()
+  /**
+   * Starts the person's next cycle, unless the current one runs: the current one becomes past, its
+   * tasks that weren't published left in it, unfinished; their first draft cycle becomes current,
+   * or a new one if they have none.
+   */
+  fun next(owner: String): CycleResult = dataSource.transaction { connection ->
+    val (current, state) = currentCycleOf(connection, owner)
+    if (state == CycleStates.running) {
+      return@transaction CycleResult.WrongState("Stop the cycle before starting the next")
+    }
+    connection.update("UPDATE cycles SET state = 'past' WHERE id = ?", current)
+
+    val next =
+        connection
+            .query(
+                """
+                SELECT id FROM cycles WHERE owner = ? AND state = 'draft'
+                ORDER BY position LIMIT 1
+                """,
+                owner,
+            ) {
+              it.getObject(1, UUID::class.java)
+            }
+            .singleOrNull()
+    if (next == null) {
+      CycleResult.Done(newCycle(connection, owner, CycleStates.editing))
+    } else {
+      connection.update("UPDATE cycles SET state = 'editing' WHERE id = ?", next)
+      CycleResult.Done(next)
+    }
+  }
 }

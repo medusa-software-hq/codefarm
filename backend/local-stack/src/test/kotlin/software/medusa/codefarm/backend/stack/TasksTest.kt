@@ -21,6 +21,7 @@ import kotlin.test.fail
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.TestInstance
 import software.medusa.codefarm.backend.service.Created
+import software.medusa.codefarm.backend.storage.CycleSummary
 import software.medusa.codefarm.backend.storage.CycleView
 import software.medusa.codefarm.backend.storage.Repository
 import software.medusa.codefarm.backend.storage.TaskRepository
@@ -73,19 +74,33 @@ class TasksTest {
   private val blocking
     get() = client.toBlocking()
 
-  /** Starts each test on a cycle of its own, being edited, with no tasks. */
+  /** The current cycle, which each test starts afresh. */
+  private lateinit var current: UUID
+
+  /** Starts each test on a current cycle of its own, being edited, with no tasks. */
   @BeforeTest
   fun freshCycle() {
-    when (cycle().state) {
-      "running" -> post("/impl/api/cycle/stop")
-      "done" -> post("/impl/api/cycle/next")
+    val cycles = cycles()
+    val running = cycles.singleOrNull { it.state == "running" }
+    if (running != null) post("/impl/api/cycles/${running.id}/stop")
+    for (draft in cycles.filter { it.state == "draft" }) {
+      blocking.exchange<Any, Any>(HttpRequest.DELETE<Any>("/impl/api/cycles/${draft.id}"))
     }
-    for (task in cycle().tasks) {
-      blocking.exchange<Any, Any>(HttpRequest.DELETE<Any>("/impl/api/tasks/${task.id}"))
-    }
+    current = assertNotNull(next())
   }
 
-  private fun cycle(): CycleView = blocking.retrieve("/impl/api/cycle", CycleView::class.java)
+  private fun cycles(): List<CycleSummary> =
+      blocking.retrieve(
+          HttpRequest.GET<Any>("/impl/api/cycles"),
+          Argument.listOf(CycleSummary::class.java),
+      )
+
+  private fun cycle(id: UUID = current): CycleView =
+      blocking.retrieve("/impl/api/cycles/$id", CycleView::class.java)
+
+  /** Starts the next cycle. */
+  private fun next(): UUID? =
+      blocking.retrieve(HttpRequest.POST("/impl/api/cycles/next", ""), Created::class.java).id
 
   /**
    * Adds a draft task to the cycle, working on [repository], a fresh `acme/widget` by default,
@@ -94,6 +109,7 @@ class TasksTest {
    */
   private fun add(
       vararg reviews: String,
+      cycle: UUID = current,
       repository: String = newRepository(),
       dependsOn: List<UUID> = emptyList(),
       lead: String = "",
@@ -103,7 +119,7 @@ class TasksTest {
             blocking
                 .retrieve(
                     HttpRequest.POST(
-                        "/impl/api/cycle/tasks",
+                        "/impl/api/cycles/$cycle/tasks",
                         mapOf(
                             "description" to lead + description,
                             "repositories" to listOf(repository),
@@ -126,7 +142,7 @@ class TasksTest {
   /** Adds a task to the cycle, as [add] does, and runs the cycle. */
   private fun create(vararg reviews: String): UUID {
     val id = add(*reviews)
-    post("/impl/api/cycle/run")
+    post("/impl/api/cycles/$current/run")
     return id
   }
 
@@ -358,7 +374,7 @@ class TasksTest {
     assertEquals(listOf(first), cycle().tasks.single { it.id == second }.dependsOn)
 
     queueWork(repository, "Hello")
-    post("/impl/api/cycle/run")
+    post("/impl/api/cycles/$current/run")
     assertEquals("human_review", awaitRun(first).stage)
 
     val waiting = get(second)
@@ -404,7 +420,7 @@ class TasksTest {
         ),
     )
     llm.answerMentioning("gamma ", textAnswer("Can't resolve it"))
-    post("/impl/api/cycle/run")
+    post("/impl/api/cycles/$current/run")
     awaitRun(first)
     awaitRun(second)
 
@@ -419,7 +435,7 @@ class TasksTest {
     llm.gate = CountDownLatch(1)
     val repository = newRepository()
     val id = add(repository = repository)
-    post("/impl/api/cycle/run")
+    post("/impl/api/cycles/$current/run")
     val form = mapOf("description" to "Again", "repositories" to listOf(repository))
 
     val frozen =
@@ -428,10 +444,12 @@ class TasksTest {
         }
     assertEquals(HttpStatus.CONFLICT, frozen.status)
     val adding =
-        assertFailsWith<HttpClientResponseException> { post("/impl/api/cycle/tasks", form) }
+        assertFailsWith<HttpClientResponseException> {
+          post("/impl/api/cycles/$current/tasks", form)
+        }
     assertEquals(HttpStatus.CONFLICT, adding.status)
 
-    post("/impl/api/cycle/stop")
+    post("/impl/api/cycles/$current/stop")
     llm.gate.countDown()
     assertEquals("cancelled", awaitRun(id).jobs.single().state)
     assertEquals("editing", cycle().state)
@@ -443,7 +461,7 @@ class TasksTest {
 
     // Run again: it carries on its log, told of the change, rather than starting it over
     llm.answerMentioning("The task changed", textAnswer("Done"))
-    post("/impl/api/cycle/run")
+    post("/impl/api/cycles/$current/run")
     val task = awaitRun(id)
     assertEquals(2, task.jobs.size)
     assertEquals(
@@ -554,12 +572,64 @@ class TasksTest {
   }
 
   @Test
+  fun `keeps a sequence of cycles, of which only the current one runs`() {
+    val drafted =
+        assertNotNull(
+            blocking.retrieve(HttpRequest.POST("/impl/api/cycles", ""), Created::class.java).id
+        )
+    val planned = add(cycle = drafted)
+    val dropped =
+        assertNotNull(
+            blocking.retrieve(HttpRequest.POST("/impl/api/cycles", ""), Created::class.java).id
+        )
+
+    // A draft cycle doesn't run; the current one can't be left while it runs
+    val notCurrent =
+        assertFailsWith<HttpClientResponseException> { post("/impl/api/cycles/$drafted/run") }
+    assertEquals(HttpStatus.CONFLICT, notCurrent.status)
+    llm.gate = CountDownLatch(1)
+    val unfinished = create()
+    val running = assertFailsWith<HttpClientResponseException> { next() }
+    assertEquals(HttpStatus.CONFLICT, running.status)
+
+    // Once it's stopped, the next draft becomes current, with the tasks planned in it
+    post("/impl/api/cycles/$current/stop")
+    llm.gate.countDown()
+    val past = current
+    assertEquals(drafted, next())
+    current = drafted
+    assertEquals(listOf("past", "editing", "draft"), cycles().takeLast(3).map { it.state })
+    assertEquals((1..cycles().size).toList(), cycles().map { it.number })
+    assertEquals(listOf(planned), cycle().tasks.map { it.id })
+
+    // The past cycle keeps its unfinished task, and can't change
+    assertEquals("draft", cycle(past).tasks.single { it.id == unfinished }.stage)
+    val adding =
+        assertFailsWith<HttpClientResponseException> {
+          post(
+              "/impl/api/cycles/$past/tasks",
+              mapOf("description" to description, "repositories" to listOf(newRepository())),
+          )
+        }
+    assertEquals(HttpStatus.CONFLICT, adding.status)
+    val deletingPast =
+        assertFailsWith<HttpClientResponseException> {
+          blocking.exchange<Any, Any>(HttpRequest.DELETE<Any>("/impl/api/cycles/$past"))
+        }
+    assertEquals(HttpStatus.CONFLICT, deletingPast.status)
+
+    // A draft cycle can be deleted
+    blocking.exchange<Any, Any>(HttpRequest.DELETE<Any>("/impl/api/cycles/$dropped"))
+    assertTrue(cycles().none { it.id == dropped })
+  }
+
+  @Test
   fun `refuses a task that picks no repository, or one that isn't listed`() {
     for (repositories in listOf(emptyList(), listOf("acme/unlisted"))) {
       val exception =
           assertFailsWith<HttpClientResponseException> {
             post(
-                "/impl/api/cycle/tasks",
+                "/impl/api/cycles/$current/tasks",
                 mapOf("description" to "Fix the bug", "repositories" to repositories),
             )
           }
@@ -594,7 +664,7 @@ class TasksTest {
             blocking
                 .retrieve(
                     HttpRequest.POST(
-                        "/impl/api/cycle/tasks",
+                        "/impl/api/cycles/$current/tasks",
                         mapOf(
                             "description" to "Greet",
                             "repositories" to listOf(repository.uppercase()),

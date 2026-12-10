@@ -28,6 +28,7 @@ import software.medusa.codefarm.backend.storage.JobStore
 import software.medusa.codefarm.backend.storage.RepositoryStore
 import software.medusa.codefarm.backend.storage.Reviews
 import software.medusa.codefarm.backend.storage.TaskDraft
+import software.medusa.codefarm.backend.storage.TaskGraphStore
 import software.medusa.codefarm.backend.storage.TaskStore
 import software.medusa.codefarm.backend.storage.TestDatabase
 import software.medusa.codefarm.backend.storage.ToolCall
@@ -66,6 +67,8 @@ class AgentTest {
   private val tasks = TaskStore(dataSource)
 
   private val cycles = CycleStore(dataSource)
+
+  private val graphs = TaskGraphStore(dataSource)
 
   init {
     RepositoryStore(dataSource).add("acme/widget")
@@ -106,15 +109,15 @@ class AgentTest {
 
   @AfterTest fun reset() = llm.reset()
 
-  /** Adds a task to a cycle of its own, and runs it. */
+  /** Adds a task to a current cycle of its own, and runs it. */
   private fun create(): UUID {
     val owner = "someone"
-    cycles.stop(owner)
-    cycles.next(owner)
-    cycles.current(owner).tasks.forEach { cycles.deleteTask(owner, it.id) }
+    cycles.cycles(owner).filter { it.state == "running" }.forEach { cycles.stop(owner, it.id) }
+    val cycle = checkNotNull((cycles.next(owner) as CycleResult.Done).id)
     val added =
-        cycles.addTask(
+        graphs.addTask(
             owner,
+            cycle,
             TaskDraft(
                 "Read",
                 "Read the README",
@@ -122,7 +125,7 @@ class AgentTest {
                 Reviews(ai = false, human = false),
             ),
         )
-    assertTrue(cycles.run(owner) is CycleResult.Done)
+    assertTrue(cycles.run(owner, cycle) is CycleResult.Done)
     return checkNotNull((added as CycleResult.Done).id)
   }
 

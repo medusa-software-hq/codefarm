@@ -40,8 +40,9 @@ class RepositoryStore(private val dataSource: DataSource) {
   }
 
   /**
-   * Takes the repository [name] off the list, unless a task that wasn't published works on it: a
-   * published task keeps the repository it worked on, with its pull request.
+   * Takes the repository [name] off the list, unless a task that wasn't published works on it, in
+   * a cycle that isn't past: a published task, or one left unfinished in a past cycle, keeps the
+   * repository it worked on, with its pull request.
    */
   fun remove(name: String): RepositoryResult = dataSource.transaction { connection ->
     val listed =
@@ -55,7 +56,8 @@ class RepositoryStore(private val dataSource: DataSource) {
             """
             SELECT DISTINCT t.title, t.created_at FROM tasks t
             JOIN task_repositories r ON r.task_id = t.id
-            WHERE lower(r.repository) = lower(?) AND t.stage <> 'published'
+            JOIN cycles c ON c.id = t.cycle_id
+            WHERE lower(r.repository) = lower(?) AND t.stage <> 'published' AND c.state <> 'past'
             ORDER BY t.created_at
             """,
             listed,

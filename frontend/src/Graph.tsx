@@ -16,8 +16,8 @@ import {
   useReactFlow,
 } from '@xyflow/react';
 import { useEffect, useMemo } from 'react';
-import type { Cycle } from './api.ts';
-import { status } from './status.ts';
+import { type Cycle, isEditable } from './api.ts';
+import { taskStatus } from './status.ts';
 
 const nodeWidth = 220;
 
@@ -59,7 +59,8 @@ function TaskNodeView({ data, selected }: NodeProps<TaskFlowNode>) {
 const nodeTypes = { task: TaskNodeView };
 
 /** Lays the cycle's tasks out left to right, each after the tasks it depends on. */
-function layout(cycle: Cycle, editable: boolean): { nodes: TaskFlowNode[]; edges: Edge[] } {
+function layout(cycle: Cycle): { nodes: TaskFlowNode[]; edges: Edge[] } {
+  const editable = isEditable(cycle.state);
   const graph = new dagre.graphlib.Graph();
   graph.setGraph({ rankdir: 'LR', nodesep: 32, ranksep: 72 });
   graph.setDefaultEdgeLabel(() => ({}));
@@ -86,7 +87,7 @@ function layout(cycle: Cycle, editable: boolean): { nodes: TaskFlowNode[]; edges
       id: task.id,
       type: 'task',
       position: { x: x - nodeWidth / 2, y: y - nodeHeight / 2 },
-      data: { title: task.title, ...status(task.stage, task.state), editable },
+      data: { title: task.title, ...taskStatus(task.stage, task.state, cycle.state), editable },
       draggable: false,
       deletable: false,
       connectable: editable,
@@ -98,8 +99,6 @@ function layout(cycle: Cycle, editable: boolean): { nodes: TaskFlowNode[]; edges
 type GraphProps = {
   readonly cycle: Cycle;
   readonly selectedId: string | null;
-  /** Whether its tasks can be connected, and their dependencies removed: while it's edited. */
-  readonly editable: boolean;
   /** Whether the side panel is open beside it, leaving it less room. */
   readonly panelOpen: boolean;
   readonly onSelect: (id: string | null) => void;
@@ -108,8 +107,8 @@ type GraphProps = {
 };
 
 /**
- * The cycle's tasks as a graph, its edges from each task to those that depend on it. While it's
- * edited, dragging from a task's right handle to another makes that one depend on it, and selecting
+ * The cycle's tasks as a graph, its edges from each task to those that depend on it. While its
+ * graph can change, dragging from a task's right handle to another makes that one depend on it, and selecting
  * an edge and pressing Backspace removes it.
  */
 export function Graph(props: GraphProps) {
@@ -120,16 +119,9 @@ export function Graph(props: GraphProps) {
   );
 }
 
-function Flow({
-  cycle,
-  selectedId,
-  editable,
-  panelOpen,
-  onSelect,
-  onConnect,
-  onDisconnect,
-}: GraphProps) {
-  const laidOut = useMemo(() => layout(cycle, editable), [cycle, editable]);
+function Flow({ cycle, selectedId, panelOpen, onSelect, onConnect, onDisconnect }: GraphProps) {
+  const editable = isEditable(cycle.state);
+  const laidOut = useMemo(() => layout(cycle), [cycle]);
   const [nodes, setNodes, onNodesChange] = useNodesState<TaskFlowNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
   const { fitView } = useReactFlow();

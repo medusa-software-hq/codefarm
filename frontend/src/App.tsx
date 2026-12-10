@@ -1,7 +1,8 @@
 import './App.css';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   type Cycle,
+  type CycleSummary,
   type ListedRepository,
   type Task,
   type TaskForm,
@@ -9,11 +10,16 @@ import {
   addTask,
   approve,
   cancel,
+  createCycle,
+  deleteCycle,
   deleteTask,
   editTask,
   getCycle,
   getRepositories,
   getTask,
+  isCurrent,
+  isEditable,
+  listCycles,
   nextCycle,
   removeRepository,
   retry,
@@ -35,37 +41,69 @@ const taskInterval = 1000;
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/**
- * What's open in the side panel: a task of the cycle, a new task being written, the repositories
- * tasks may work on, or nothing.
- */
+/** What's open in the side panel: a task of the cycle, a new task being written, or nothing. */
 type Selection =
   | { readonly kind: 'task'; readonly id: string }
   | { readonly kind: 'new' }
   | { readonly kind: 'repositories' }
   | null;
 
-const cycleLabels = { editing: 'Editing', running: 'Running', done: 'Done' } as const;
+const cycleLabels = {
+  past: 'Past',
+  editing: 'Current · editing',
+  running: 'Current · running',
+  done: 'Current · done',
+  draft: 'Draft',
+} as const;
 
 /**
- * The person's cycle, as a graph of its tasks. While it's edited, they add tasks, connect them, and
- * edit each in the side panel; then they run it, which the service's worker does, each job in a
- * sandbox of its own, and the side panel follows the task selected as it runs.
+ * The person's sequence of cycles, and the one they look at as a graph of its tasks. A draft cycle,
+ * or the current one while it's edited, has tasks they add, connect, and edit in the side panel.
+ * They run the current cycle, which the service's worker does, each job in a sandbox of its own,
+ * and the side panel follows the task selected as it runs. Once it's not running, they start the
+ * next cycle.
  */
 export function App() {
+  const [cycles, setCycles] = useState<readonly CycleSummary[]>([]);
+  const [viewedId, setViewedId] = useState<string | null>(null);
   const [cycle, setCycle] = useState<Cycle | null>(null);
   const [selection, setSelection] = useState<Selection>(null);
-  const [task, setTask] = useState<Task | null>(null);
   const [repositories, setRepositories] = useState<readonly ListedRepository[]>([]);
+  const [task, setTask] = useState<Task | null>(null);
   // Bumped as a draft is saved, to read the form again from what was saved
   const [revision, setRevision] = useState(0);
   const [failure, setFailure] = useState<string | null>(null);
+  const [confirmingNext, setConfirmingNext] = useState(false);
 
   const selectedId = selection?.kind === 'task' ? selection.id : null;
+  // What's seen as answers come, so an answer about anything else is ignored
+  const viewedRef = useRef(viewedId);
+  viewedRef.current = viewedId;
+  const selectedRef = useRef(selectedId);
+  selectedRef.current = selectedId;
+  const current = cycles.find((summary) => isCurrent(summary.state));
 
-  const refreshCycle = useCallback(async () => {
+  const refreshCycles = useCallback(async () => {
     try {
-      setCycle(await getCycle());
+      const fresh = await listCycles();
+      setCycles(fresh);
+      // Shows the current cycle at first, and once the one seen is gone
+      setViewedId((viewed) =>
+        viewed !== null && fresh.some(({ id }) => id === viewed)
+          ? viewed
+          : (fresh.find((summary) => isCurrent(summary.state))?.id ?? null),
+      );
+    } catch (error) {
+      setFailure(messageOf(error));
+    }
+  }, []);
+
+  const refreshCycle = useCallback(async (id: string) => {
+    try {
+      const fresh = await getCycle(id);
+      if (viewedRef.current === id) {
+        setCycle(fresh);
+      }
     } catch (error) {
       setFailure(messageOf(error));
     }
@@ -74,8 +112,9 @@ export function App() {
   const refreshTask = useCallback(async (id: string) => {
     try {
       const fresh = await getTask(id);
-      // Ignores an answer for a task that's no longer open
-      setTask((current) => (current === null || current.id === id ? fresh : current));
+      if (selectedRef.current === id) {
+        setTask(fresh);
+      }
     } catch (error) {
       setFailure(messageOf(error));
     }
@@ -90,9 +129,18 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    void refreshCycle();
+    void refreshCycles();
     void refreshRepositories();
-  }, [refreshCycle, refreshRepositories]);
+  }, [refreshCycles, refreshRepositories]);
+
+  // Shows the cycle chosen
+  useEffect(() => {
+    setCycle(null);
+    setSelection(null);
+    if (viewedId !== null) {
+      void refreshCycle(viewedId);
+    }
+  }, [viewedId, refreshCycle]);
 
   // Opens the task selected
   useEffect(() => {
@@ -102,22 +150,25 @@ export function App() {
     }
   }, [selectedId, refreshTask]);
 
-  // Closes a task that's no longer in the cycle, e.g. once a new cycle starts
+  // Closes a task that's no longer in the cycle
   useEffect(() => {
     if (cycle !== null && selectedId !== null && !cycle.tasks.some(({ id }) => id === selectedId)) {
       setSelection(null);
     }
   }, [cycle, selectedId]);
 
-  // Follows the cycle while it runs, and the task open
+  // Follows the cycle seen while it runs, and the task open
   const running = cycle?.state === 'running';
   useEffect(() => {
-    if (!running) {
+    if (!running || viewedId === null) {
       return;
     }
-    const timer = setInterval(() => void refreshCycle(), cycleInterval);
+    const timer = setInterval(() => {
+      void refreshCycle(viewedId);
+      void refreshCycles();
+    }, cycleInterval);
     return () => clearInterval(timer);
-  }, [running, refreshCycle]);
+  }, [running, viewedId, refreshCycle, refreshCycles]);
 
   useEffect(() => {
     if (!running || selectedId === null) {
@@ -127,7 +178,7 @@ export function App() {
     return () => clearInterval(timer);
   }, [running, selectedId, refreshTask]);
 
-  /** Does something, then reads the cycle and the task open again. */
+  /** Does something, then reads the cycles, the cycle seen and the task open again. */
   const act = async (action: () => Promise<unknown>) => {
     setFailure(null);
     try {
@@ -135,7 +186,10 @@ export function App() {
     } catch (error) {
       setFailure(messageOf(error));
     }
-    await refreshCycle();
+    await refreshCycles();
+    if (viewedId !== null) {
+      await refreshCycle(viewedId);
+    }
     if (selectedId !== null) {
       await refreshTask(selectedId);
     }
@@ -164,12 +218,14 @@ export function App() {
   const save = (form: TaskForm) =>
     void act(async () => {
       if (selectedId === null) {
-        const id = await addTask(form);
-        setSelection({ kind: 'task', id });
+        if (viewedId !== null) {
+          const id = await addTask(viewedId, form);
+          setSelection({ kind: 'task', id });
+        }
       } else {
         await editTask(selectedId, form);
         await refreshTask(selectedId);
-        setRevision((current) => current + 1);
+        setRevision((count) => count + 1);
       }
     });
 
@@ -178,6 +234,14 @@ export function App() {
     void act(async () => {
       if (selectedId !== null) {
         await action(selectedId);
+      }
+    });
+
+  /** Does something to the cycle seen. */
+  const onCycle = (action: (id: string) => Promise<unknown>) =>
+    void act(async () => {
+      if (viewedId !== null) {
+        await action(viewedId);
       }
     });
 
@@ -206,50 +270,91 @@ export function App() {
       await refreshRepositories();
     })();
 
-  const published = cycle?.tasks.filter((node) => node.stage === 'published').length ?? 0;
+  const startNext = () =>
+    void act(async () => {
+      setConfirmingNext(false);
+      setViewedId(await nextCycle());
+    });
+
+  const plan = () =>
+    void act(async () => {
+      setViewedId(await createCycle());
+    });
+
+  const remove = () =>
+    void act(async () => {
+      if (viewedId !== null) {
+        await deleteCycle(viewedId);
+        setViewedId(current?.id ?? null);
+      }
+    });
+
+  const editable = cycle !== null && isEditable(cycle.state);
 
   return (
     <div className="app">
       <header className="topbar">
         <strong>Codefarm</strong>
-        {cycle !== null && (
-          <>
-            <span className={`cycle-state ${cycle.state}`}>{cycleLabels[cycle.state]}</span>
-            {cycle.tasks.length > 0 && (
-              <span className="muted">
-                {published} of {cycle.tasks.length} published
-              </span>
-            )}
-          </>
-        )}
+        <nav className="cycles" aria-label="Cycles">
+          {cycles.map((summary) => (
+            <button
+              key={summary.id}
+              type="button"
+              className={`cycle-tab ${isCurrent(summary.state) ? 'current' : summary.state}${
+                summary.id === viewedId ? ' viewed' : ''
+              }`}
+              title={`${cycleLabels[summary.state]}: ${summary.published} of ${summary.tasks} published`}
+              onClick={() => setViewedId(summary.id)}
+            >
+              Cycle {summary.number}
+            </button>
+          ))}
+          <button type="button" className="cycle-tab plan" title="Plan a cycle" onClick={plan}>
+            +
+          </button>
+        </nav>
         <span className="spacer" />
         <button type="button" onClick={() => setSelection({ kind: 'repositories' })}>
           Repositories
         </button>
-        {cycle?.state === 'editing' && (
+        {cycle !== null && (
           <>
-            <button type="button" onClick={() => setSelection({ kind: 'new' })}>
-              Add task
-            </button>
-            <button
-              type="button"
-              className="primary"
-              disabled={!cycle.tasks.some((node) => node.stage === 'draft')}
-              onClick={() => void act(runCycle)}
-            >
-              Run cycle
-            </button>
+            <span className={`cycle-state ${cycle.state}`}>{cycleLabels[cycle.state]}</span>
+            {editable && (
+              <button type="button" onClick={() => setSelection({ kind: 'new' })}>
+                Add task
+              </button>
+            )}
+            {cycle.state === 'draft' && (
+              <button type="button" className="danger" onClick={remove}>
+                Delete cycle
+              </button>
+            )}
+            {cycle.state === 'editing' && (
+              <button
+                type="button"
+                className="primary"
+                disabled={!cycle.tasks.some((node) => node.stage === 'draft')}
+                onClick={() => onCycle(runCycle)}
+              >
+                Run cycle
+              </button>
+            )}
+            {cycle.state === 'running' && (
+              <button type="button" onClick={() => onCycle(stopCycle)}>
+                Stop cycle
+              </button>
+            )}
+            {(cycle.state === 'editing' || cycle.state === 'done') && (
+              <button
+                type="button"
+                className={cycle.state === 'done' ? 'primary' : ''}
+                onClick={() => (cycle.state === 'done' ? startNext() : setConfirmingNext(true))}
+              >
+                Start next cycle
+              </button>
+            )}
           </>
-        )}
-        {cycle?.state === 'running' && (
-          <button type="button" onClick={() => void act(stopCycle)}>
-            Stop cycle
-          </button>
-        )}
-        {cycle?.state === 'done' && (
-          <button type="button" className="primary" onClick={() => void act(nextCycle)}>
-            New cycle
-          </button>
         )}
       </header>
       {failure !== null && (
@@ -260,13 +365,19 @@ export function App() {
           </button>
         </p>
       )}
+      {confirmingNext && cycle !== null && (
+        <ConfirmNext
+          cycle={cycle}
+          onConfirm={startNext}
+          onCancel={() => setConfirmingNext(false)}
+        />
+      )}
       <div className="workspace">
         <main className="canvas">
           {cycle !== null && cycle.tasks.length > 0 ? (
             <Graph
               cycle={cycle}
               selectedId={selectedId}
-              editable={cycle.state === 'editing'}
               panelOpen={selection !== null}
               onSelect={(id) => setSelection(id === null ? null : { kind: 'task', id })}
               onConnect={connect}
@@ -275,14 +386,12 @@ export function App() {
           ) : (
             cycle !== null && (
               <p className="empty muted">
-                {cycle.state === 'editing'
-                  ? 'Add a task to start the cycle’s graph.'
-                  : 'This cycle has no tasks.'}
+                {editable ? 'Add a task to start the cycle’s graph.' : 'This cycle has no tasks.'}
               </p>
             )
           )}
         </main>
-        {selection !== null && (
+        {selection !== null && (cycle !== null || selection.kind === 'repositories') && (
           <aside className="panel">
             <button
               type="button"
@@ -298,18 +407,18 @@ export function App() {
                 onAdd={listRepository}
                 onRemove={unlistRepository}
               />
-            ) : selection.kind === 'new' ? (
+            ) : cycle === null ? null : selection.kind === 'new' ? (
               <TaskEditor
                 key="new"
                 task={null}
-                tasks={cycle?.tasks ?? []}
+                tasks={cycle.tasks}
                 repositories={repositories}
                 onSave={save}
                 onDelete={() => setSelection(null)}
                 onDependOn={() => undefined}
                 onDropDependency={() => undefined}
               />
-            ) : task === null ? null : task.stage === 'draft' && cycle?.state === 'editing' ? (
+            ) : task === null ? null : task.stage === 'draft' && editable ? (
               <TaskEditor
                 key={`${task.id}:${revision}`}
                 task={task}
@@ -329,6 +438,7 @@ export function App() {
               <TaskRun
                 key={task.id}
                 task={task}
+                cycle={cycle.state}
                 onOpen={(id) => setSelection({ kind: 'task', id })}
                 onApprove={() => onTask(approve)}
                 onSend={(content) => onTask((id) => sendFeedback(id, content))}
@@ -340,5 +450,46 @@ export function App() {
         )}
       </div>
     </div>
+  );
+}
+
+/**
+ * Asks whether to start the next cycle though the current one isn't complete, leaving its tasks
+ * that weren't published in it, unfinished.
+ */
+function ConfirmNext({
+  cycle,
+  onConfirm,
+  onCancel,
+}: {
+  readonly cycle: Cycle;
+  readonly onConfirm: () => void;
+  readonly onCancel: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    dialog.current?.showModal();
+  }, []);
+
+  const unfinished = cycle.tasks.filter((node) => node.stage !== 'published').length;
+  return (
+    <dialog ref={dialog} className="confirm" onClose={onCancel}>
+      <h2>Cycle {cycle.number} isn’t complete</h2>
+      <p>
+        {unfinished === 1
+          ? '1 of its tasks wasn’t published.'
+          : `${unfinished} of its tasks weren’t published.`}{' '}
+        They stay in it, unfinished, once the next cycle starts.
+      </p>
+      <div className="editor-actions">
+        <button type="button" onClick={onCancel}>
+          Cancel
+        </button>
+        <button type="button" className="primary" onClick={onConfirm}>
+          Start the next cycle anyway
+        </button>
+      </div>
+    </dialog>
   );
 }
