@@ -4,6 +4,8 @@ Codefarm's application code. Its infrastructure is in [codefarm-infra](https://g
 
 Changes are proposed as pull requests and checked there.
 
+Where Codefarm is going is in [docs/design.md](docs/design.md).
+
 ## Local development
 
 Give the worker an OpenRouter key, run the local stack, then the frontend, and open the URL Vite prints:
