@@ -23,7 +23,9 @@ The frontend's dev server stands in for the Gateway, forwarding `/api/*` to the 
 
 Codefarm runs coding agents on tasks. A task is a change meant to end in a commit or a few, described by a person, who links the GitHub repositories it's in (`https://github.com/owner/name`). Its agent commits its work and submits it to a branch of the task's own in each. The work is then reviewed, if the person asked for it when creating the task: first by an AI, then by the person. Once it's approved, it's published as a pull request in each repository. A review can send the work back to the agent with feedback, and so can the person at any stage, which runs the agent again. An agent that ends without submitting anything, e.g. to ask a question, waits for feedback.
 
-Each step is a job: the agent's run, an AI's review, and publishing. The task's stage says which comes next (`work`, `ai_review`, `human_review`, `publish` or `published`), and a job that's done moves it on.
+Tasks form a graph: a task can depend on others of the person's, chosen when it's created. It waits until they're all published (or deleted), then its agent starts, on a branch that merges their work in each repository they share with it, so its pull requests show theirs too until theirs are merged.
+
+Each step is a job: the agent's run, an AI's review, and publishing. The task's stage says which comes next (`waiting`, `work`, `ai_review`, `human_review`, `publish` or `published`), and a job that's done moves it on; publishing a task also starts the tasks that waited only for it.
 
 The backend is two deployables, each an image of its own, built with Jib, and the sandbox image:
 

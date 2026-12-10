@@ -71,20 +71,32 @@ class TasksTest {
   private val blocking
     get() = client.toBlocking()
 
-  /** Creates a task working on a fresh `acme/widget`, reviewed as [reviews] says. */
-  private fun create(vararg reviews: String): UUID {
+  /**
+   * Creates a task working on [repository], a fresh `acme/widget` by default, reviewed as [reviews]
+   * says, depending on the tasks of [dependsOn].
+   */
+  private fun create(
+      vararg reviews: String,
+      repository: String = newRepository(),
+      dependsOn: List<UUID> = emptyList(),
+  ): UUID =
+      blocking
+          .retrieve(
+              HttpRequest.POST(
+                  "/impl/api/tasks",
+                  mapOf(
+                      "description" to description.replace("acme/widget", repository),
+                      "dependsOn" to dependsOn,
+                  ) + reviews.associateWith { true },
+              ),
+              Created::class.java,
+          )
+          .id
+
+  private fun newRepository(): String {
     val repository = "acme/widget-${UUID.randomUUID().toString().take(8)}"
     codeHost.create(repository, mapOf("README.md" to "Widget\n"))
-    return blocking
-        .retrieve(
-            HttpRequest.POST(
-                "/impl/api/tasks",
-                mapOf("description" to description.replace("acme/widget", repository)) +
-                    reviews.associateWith { true },
-            ),
-            Created::class.java,
-        )
-        .id
+    return repository
   }
 
   private fun get(id: UUID): TaskView =
@@ -287,6 +299,63 @@ class TasksTest {
     val task = awaitRun(id)
     assertEquals("work", task.stage)
     assertEquals(listOf("work" to "done"), task.jobs.map { it.kind to it.state })
+  }
+
+  @Test
+  fun `waits for the tasks it depends on, then builds on their work`() {
+    val first = create("humanReview")
+    val repository = get(first).repositories.single().name
+    queueWork(repository, "Hello")
+    assertEquals("human_review", awaitRun(first).stage)
+
+    val second = create(repository = repository, dependsOn = listOf(first))
+    val waiting = get(second)
+    assertEquals("waiting", waiting.stage)
+    assertTrue(waiting.jobs.isEmpty())
+    assertEquals(listOf(first), waiting.dependsOn.map { it.id })
+    assertEquals(listOf(second), get(first).dependents.map { it.id })
+    val exception =
+        assertFailsWith<HttpClientResponseException> {
+          post("/impl/api/tasks/$second/feedback", mapOf("content" to "Start"))
+        }
+    assertEquals(HttpStatus.CONFLICT, exception.status)
+
+    // Publishing the first starts the second, on its own branch, from the first's work
+    queueWork(repository, "Bye", call = "second")
+    post("/impl/api/tasks/$first/approve")
+    awaitRun(first)
+    val task = awaitRun(second)
+    assertEquals("published", task.stage)
+    assertEquals("Exit code 0\nWidget\nHello\nBye\n", task.jobs.first().messages[2].content)
+    assertEquals("Widget\nHello\nBye\n", codeHost.fileOf(repository, task.branch, "README.md"))
+    assertContains(llm.requests.last(), "It builds on the published work")
+    assertContains(llm.requests.last(), get(first).branch)
+  }
+
+  @Test
+  fun `starts a task once the task it waited for is deleted`() {
+    val first = create("humanReview")
+    queueWork(get(first).repositories.single().name, "Hello")
+    awaitRun(first)
+    val second = create(dependsOn = listOf(first))
+    assertEquals("waiting", get(second).stage)
+
+    llm.answers += textAnswer("Which greeting?")
+    blocking.exchange<Any, Any>(HttpRequest.DELETE<Any>("/impl/api/tasks/$first"))
+
+    val task = awaitRun(second)
+    assertEquals("work", task.stage)
+    assertEquals(listOf("work" to "done"), task.jobs.map { it.kind to it.state })
+    assertTrue(task.dependsOn.isEmpty())
+  }
+
+  @Test
+  fun `refuses to depend on a task that isn't there`() {
+    val exception =
+        assertFailsWith<HttpClientResponseException> {
+          create(dependsOn = listOf(UUID.randomUUID()))
+        }
+    assertEquals(HttpStatus.BAD_REQUEST, exception.status)
   }
 
   @Test

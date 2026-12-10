@@ -15,10 +15,13 @@ export type Message = {
 export type JobState = 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
 
 /**
- * What a task is doing: its agent works on it, an AI or the person reviews the work it submitted,
- * or the work is being published, or was.
+ * What a task is doing: it waits for the tasks it depends on to be published, its agent works on
+ * it, an AI or the person reviews the work it submitted, or the work is being published, or was.
  */
-export type Stage = 'work' | 'ai_review' | 'human_review' | 'publish' | 'published';
+export type Stage = 'waiting' | 'work' | 'ai_review' | 'human_review' | 'publish' | 'published';
+
+/** Another task, related to the one seen. */
+export type TaskLink = { readonly id: string; readonly title: string; readonly stage: Stage };
 
 export type TaskSummary = {
   readonly id: string;
@@ -68,12 +71,23 @@ export type Task = {
   readonly humanReview: boolean;
   readonly stage: Stage;
   readonly repositories: readonly Repository[];
+  /** The tasks it depends on, whose published work it builds on. */
+  readonly dependsOn: readonly TaskLink[];
+  /** The tasks that depend on it. */
+  readonly dependents: readonly TaskLink[];
   /** Its jobs, in order. */
   readonly jobs: readonly Job[];
 };
 
-/** The reviews a new task's work goes through before it's published. */
-export type Reviews = { readonly aiReview: boolean; readonly humanReview: boolean };
+/**
+ * How a new task goes: the reviews its work goes through before it's published, and the tasks it
+ * depends on, whose published work it waits for and builds on.
+ */
+export type TaskOptions = {
+  readonly aiReview: boolean;
+  readonly humanReview: boolean;
+  readonly dependsOn: readonly string[];
+};
 
 export const isRunning = (state: JobState | null | undefined) =>
   state === 'queued' || state === 'running';
@@ -113,8 +127,8 @@ export const listTasks = () => call<TaskSummary[]>('GET', '');
 export const getTask = (id: string) => call<Task>('GET', `/${id}`);
 
 /** Creates a task, working on the repositories its description links to, and runs it. */
-export const createTask = async (description: string, reviews: Reviews) =>
-  (await call<{ id: string }>('POST', '', { description, ...reviews })).id;
+export const createTask = async (description: string, options: TaskOptions) =>
+  (await call<{ id: string }>('POST', '', { description, ...options })).id;
 
 /** Has the task's agent work on it again, with feedback on what it did. */
 export const sendFeedback = (id: string, content: string) =>

@@ -26,8 +26,8 @@ import org.eclipse.jgit.transport.UsernamePasswordCredentialsProvider
 class CodeHostException(message: String, cause: Throwable? = null) :
     RuntimeException(message, cause)
 
-/** What [CodeHost.bundle] wrote: the repository's default branch, and the task's if it's there. */
-data class Bundled(val defaultBranch: String, val hasBranch: Boolean)
+/** What [CodeHost.bundle] wrote: the repository's default branch, and which others were there. */
+data class Bundled(val defaultBranch: String, val branches: Set<String>)
 
 /**
  * Where tasks' repositories live, named `owner/name`. Only the worker reaches it, with its own
@@ -39,10 +39,10 @@ interface CodeHost {
   fun cloneUrl(repository: String): String
 
   /**
-   * Writes the repository's default branch, and its [branch] if it's there, as a bundle to
+   * Writes the repository's default branch, and those of [branches] that are there, as a bundle to
    * [target].
    */
-  fun bundle(repository: String, branch: String, target: Path): Bundled
+  fun bundle(repository: String, branches: List<String>, target: Path): Bundled
 
   /**
    * Pushes the commit the [bundle]'s `HEAD` names to the repository's [branch], replacing what's
@@ -77,15 +77,13 @@ class GitCodeHost(
 ) : CodeHost {
   override fun cloneUrl(repository: String) = remoteUrlOf(repository)
 
-  override fun bundle(repository: String, branch: String, target: Path): Bundled =
+  override fun bundle(repository: String, branches: List<String>, target: Path): Bundled =
       withRepository(repository) { git ->
         val refs = remoteRefs(repository)
         val defaultBranch = defaultBranchIn(repository, refs)
-        val hasBranch = refs.containsKey("${Constants.R_HEADS}$branch")
-        val included =
-            listOfNotNull(defaultBranch, branch.takeIf { hasBranch }).map {
-              "${Constants.R_HEADS}$it"
-            }
+        val present =
+            branches.filter { refs.containsKey("${Constants.R_HEADS}$it") }.toSet() - defaultBranch
+        val included = (listOf(defaultBranch) + present).map { "${Constants.R_HEADS}$it" }
 
         git.fetch()
             .setRemote(remoteUrlOf(repository))
@@ -96,7 +94,7 @@ class GitCodeHost(
         val writer = BundleWriter(git.repository)
         included.forEach { writer.include(it, git.repository.resolve(it)) }
         Files.newOutputStream(target).use { writer.writeBundle(NullProgressMonitor.INSTANCE, it) }
-        Bundled(defaultBranch, hasBranch)
+        Bundled(defaultBranch, present)
       }
 
   override fun push(repository: String, bundle: Path, branch: String) {

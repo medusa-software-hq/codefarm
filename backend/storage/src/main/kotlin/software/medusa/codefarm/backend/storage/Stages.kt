@@ -4,11 +4,14 @@ import java.sql.Connection
 import java.util.UUID
 
 /**
- * What a task is doing. Its agent works on it until it submits work, which an AI reviews if the
- * task asks for it, then its person if it asks for that, and which is then published. A review that
- * asks for changes sends the task back to its agent, with the feedback.
+ * What a task is doing. It waits for the tasks it depends on to be published, then its agent works
+ * on it until it submits work, which an AI reviews if the task asks for it, then its person if it
+ * asks for that, and which is then published. A review that asks for changes sends the task back to
+ * its agent, with the feedback.
  */
 enum class Stage(val id: String, val jobKind: String?) {
+  /** It waits for the tasks it depends on to be published. */
+  Waiting("waiting", null),
   /** Its agent works on it. */
   Work("work", "work"),
   /** An AI reviews the work submitted. */
@@ -67,12 +70,56 @@ internal fun advance(connection: Connection, taskId: UUID, stage: Stage) {
   enter(connection, taskId, nextAfter(stage, reviews))
 }
 
+/** Has the agent start on the task [taskId], from its description. */
+internal fun start(connection: Connection, taskId: UUID, messageRows: MessageRows) {
+  val description =
+      connection
+          .query("SELECT description FROM tasks WHERE id = ?", taskId) { it.getString(1) }
+          .single()
+  val job = checkNotNull(enter(connection, taskId, Stage.Work))
+  messageRows.insert(connection, job, ChatMessage("user", description))
+}
+
+/** Whether every task the task [taskId] depends on was published. */
+internal fun isUnblocked(connection: Connection, taskId: UUID): Boolean =
+    connection
+        .query(
+            """
+            SELECT 1 FROM task_dependencies d JOIN tasks t ON t.id = d.depends_on
+            WHERE d.task_id = ? AND t.stage <> 'published'
+            """,
+            taskId,
+        ) {
+          true
+        }
+        .isEmpty()
+
+/** Starts each waiting task in [taskIds] whose dependencies were all published. */
+internal fun startUnblocked(connection: Connection, taskIds: List<UUID>, messageRows: MessageRows) {
+  for (taskId in taskIds) {
+    val waiting =
+        connection
+            .query("SELECT 1 FROM tasks WHERE id = ? AND stage = 'waiting' FOR UPDATE", taskId) {
+              true
+            }
+            .isNotEmpty()
+    if (waiting && isUnblocked(connection, taskId)) start(connection, taskId, messageRows)
+  }
+}
+
+/** The tasks that depend on the task [taskId]. */
+internal fun dependentsOf(connection: Connection, taskId: UUID): List<UUID> =
+    connection.query("SELECT task_id FROM task_dependencies WHERE depends_on = ?", taskId) {
+      it.getObject(1, UUID::class.java)
+    }
+
 /** How the feedback of an AI review starts, in the log of the agent it goes to. */
 private const val aiFeedbackLead = "The AI review asked for changes:"
 
 /**
  * Moves a task on once its job [jobId] is done: its agent's submitted work to review or publishing,
- * its review's conclusion on, or back to the agent, and its published work to the end.
+ * its review's conclusion on, or back to the agent, and its published work to the end, starting the
+ * tasks that waited for it.
  */
 internal fun onDone(connection: Connection, jobId: Long, messageRows: MessageRows) {
   data class Done(
@@ -113,6 +160,9 @@ internal fun onDone(connection: Connection, jobId: Long, messageRows: MessageRow
               ChatMessage("user", "$aiFeedbackLead\n\n${done.feedback.orEmpty()}"),
           )
         }
-    "publish" -> enter(connection, done.taskId, Stage.Published)
+    "publish" -> {
+      enter(connection, done.taskId, Stage.Published)
+      startUnblocked(connection, dependentsOf(connection, done.taskId), messageRows)
+    }
   }
 }

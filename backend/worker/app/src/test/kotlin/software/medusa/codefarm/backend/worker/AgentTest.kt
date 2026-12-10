@@ -23,6 +23,7 @@ import software.medusa.codefarm.backend.storage.Database
 import software.medusa.codefarm.backend.storage.JobProgress
 import software.medusa.codefarm.backend.storage.JobStore
 import software.medusa.codefarm.backend.storage.Reviews
+import software.medusa.codefarm.backend.storage.TaskDraft
 import software.medusa.codefarm.backend.storage.TaskStore
 import software.medusa.codefarm.backend.storage.TestDatabase
 import software.medusa.codefarm.backend.storage.ToolCall
@@ -96,12 +97,17 @@ class AgentTest {
   @AfterTest fun reset() = llm.reset()
 
   private fun create() =
-      tasks.create(
-          "someone",
-          "Read",
-          "Read https://github.com/acme/widget's README",
-          listOf("acme/widget"),
-          Reviews(ai = false, human = false),
+      checkNotNull(
+          tasks.create(
+              "someone",
+              TaskDraft(
+                  "Read",
+                  "Read https://github.com/acme/widget's README",
+                  listOf("acme/widget"),
+                  Reviews(ai = false, human = false),
+                  dependsOn = emptyList(),
+              ),
+          )
       )
 
   @Test

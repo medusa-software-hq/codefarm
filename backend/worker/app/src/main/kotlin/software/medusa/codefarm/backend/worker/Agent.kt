@@ -70,9 +70,7 @@ class Agent(
       tools.prepare()
       step(job, null)
 
-      val context =
-          "The task works on ${task.repositories.joinToString { "`${it.name}`" }}, " +
-              "on the branch `${task.branch}`."
+      val context = contextOf(task)
       val instructions = listOf(if (job.kind == "review") reviewPrompt else workPrompt, context)
       if (job.kind == "review" && progress.messages(job).isEmpty()) {
         save(job, ChatMessage("user", reviewBrief(task)))
@@ -183,6 +181,18 @@ class Agent(
         messages.drop(lastCalling + 1).filter { it.role == "tool" }.mapNotNull { it.toolCallId }
 
     return messages[lastCalling].toolCalls.orEmpty().filter { it.id !in answered }
+  }
+}
+
+/** Where the task works, and the work of others it builds on. */
+private fun contextOf(task: TaskToRun): String = buildString {
+  append("The task works on ${task.repositories.joinToString { "`${it.name}`" }}, ")
+  append("on the branch `${task.branch}`.")
+  if (task.dependencies.isNotEmpty()) {
+    append(" It builds on the published work of the tasks it depends on, merged into its branch ")
+    append("before its work started: ")
+    append(task.dependencies.joinToString { "“${it.title}” (`${it.branch}`)" })
+    append(". Their pull requests may not be merged yet, so the work shows theirs too.")
   }
 }
 
