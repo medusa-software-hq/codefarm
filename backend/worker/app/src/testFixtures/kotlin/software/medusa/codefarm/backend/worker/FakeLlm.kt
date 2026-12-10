@@ -2,6 +2,7 @@ package software.medusa.codefarm.backend.worker
 
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
@@ -51,6 +52,17 @@ class FakeLlm : AutoCloseable {
 
   val answers = ConcurrentLinkedQueue<String>()
 
+  /**
+   * Answers for questions that mention a text, in order, taken before [answers]: for jobs that run
+   * at once, each mentioning its own task.
+   */
+  val answersMentioning = ConcurrentHashMap<String, ConcurrentLinkedQueue<String>>()
+
+  /** Queues [answer] for a question that mentions [text]. */
+  fun answerMentioning(text: String, answer: String) {
+    answersMentioning.computeIfAbsent(text) { ConcurrentLinkedQueue() } += answer
+  }
+
   var status = 200
 
   /** Holds answers back until it's opened, to look at a job while it runs. */
@@ -65,10 +77,17 @@ class FakeLlm : AutoCloseable {
         createContext("/v1/chat/completions") { exchange ->
           answering.incrementAndGet()
           try {
-            requests += exchange.requestBody.readAllBytes().decodeToString()
+            val request = exchange.requestBody.readAllBytes().decodeToString()
+            requests += request
             gate.await()
 
-            val body = (answers.poll() ?: textAnswer("No more answers")).toByteArray()
+            val mentioned =
+                answersMentioning.entries.firstOrNull { (text, queue) ->
+                  text in request && queue.isNotEmpty()
+                }
+            val body =
+                (mentioned?.value?.poll() ?: answers.poll() ?: textAnswer("No more answers"))
+                    .toByteArray()
 
             exchange.responseHeaders.add("Content-Type", "text/event-stream")
             exchange.sendResponseHeaders(status, body.size.toLong())
@@ -90,6 +109,7 @@ class FakeLlm : AutoCloseable {
     repeat(resetWaitSteps) { if (answering.get() > 0) Thread.sleep(resetWaitStepMillis) }
     requests.clear()
     answers.clear()
+    answersMentioning.clear()
     status = 200
     gate = CountDownLatch(0)
   }

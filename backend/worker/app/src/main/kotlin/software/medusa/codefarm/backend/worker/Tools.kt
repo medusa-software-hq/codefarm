@@ -204,21 +204,31 @@ class Tools(
     }
   }
 
-  /** Merges the work of the tasks it depends on, on their [branches], into the task's branch. */
+  /**
+   * Merges the work of the tasks it depends on, on their [branches], into the task's branch. A
+   * merge that conflicts is left for the agent to resolve.
+   */
   private fun merge(repository: String, branches: List<String>) {
     if (branches.isEmpty()) return
-    val merged =
-        sandbox.run(
-            "git -C ${shellQuoted(repository)} merge --quiet --no-edit " +
-                branches.joinToString(" ") { shellQuoted("origin/$it") },
-            timeout = commandTimeout,
-        )
-    if (merged.exitCode != 0) {
-      throw SandboxException(
-          "Merging the work of the tasks it depends on in `$repository` failed: ${merged.output}"
-      )
-    }
+    sandbox.run(
+        "git -C ${shellQuoted(repository)} merge --quiet --no-edit " +
+            branches.joinToString(" ") { shellQuoted("origin/$it") },
+        timeout = commandTimeout,
+    )
   }
+
+  /** The repositories where merging the work of the tasks it depends on conflicted, unresolved. */
+  fun conflicted(): List<String> =
+      task.repositories
+          .map { it.name }
+          .filter {
+            sandbox
+                .run(
+                    "git -C ${shellQuoted(it)} rev-parse -q --verify MERGE_HEAD",
+                    timeout = stepTimeout,
+                )
+                .exitCode == 0
+          }
 
   /** Runs a call of a tool, answering with what the model is told back. */
   fun call(call: ToolCall): String =

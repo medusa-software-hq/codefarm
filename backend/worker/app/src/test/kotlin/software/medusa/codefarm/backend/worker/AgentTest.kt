@@ -5,6 +5,7 @@ import java.net.InetSocketAddress
 import java.net.URI
 import java.nio.file.Files
 import java.time.Duration
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -19,6 +20,8 @@ import software.medusa.codefarm.backend.sandbox.SandboxApi
 import software.medusa.codefarm.backend.sandbox.SandboxHandle
 import software.medusa.codefarm.backend.sandbox.SandboxStarter
 import software.medusa.codefarm.backend.storage.ChatMessage
+import software.medusa.codefarm.backend.storage.CycleResult
+import software.medusa.codefarm.backend.storage.CycleStore
 import software.medusa.codefarm.backend.storage.Database
 import software.medusa.codefarm.backend.storage.JobProgress
 import software.medusa.codefarm.backend.storage.JobStore
@@ -61,6 +64,8 @@ class AgentTest {
 
   private val tasks = TaskStore(dataSource)
 
+  private val cycles = CycleStore(dataSource)
+
   private val jobs = JobStore(dataSource)
 
   private val progress = JobProgress(dataSource)
@@ -96,19 +101,25 @@ class AgentTest {
 
   @AfterTest fun reset() = llm.reset()
 
-  private fun create() =
-      checkNotNull(
-          tasks.create(
-              "someone",
-              TaskDraft(
-                  "Read",
-                  "Read https://github.com/acme/widget's README",
-                  listOf("acme/widget"),
-                  Reviews(ai = false, human = false),
-                  dependsOn = emptyList(),
-              ),
-          )
-      )
+  /** Adds a task to a cycle of its own, and runs it. */
+  private fun create(): UUID {
+    val owner = "someone"
+    cycles.stop(owner)
+    cycles.next(owner)
+    cycles.current(owner).tasks.forEach { cycles.deleteTask(owner, it.id) }
+    val added =
+        cycles.addTask(
+            owner,
+            TaskDraft(
+                "Read",
+                "Read https://github.com/acme/widget's README",
+                listOf("acme/widget"),
+                Reviews(ai = false, human = false),
+            ),
+        )
+    assertTrue(cycles.run(owner) is CycleResult.Done)
+    return checkNotNull((added as CycleResult.Done).id)
+  }
 
   @Test
   fun `carries on with a job whose worker stopped, from its last saved step, in its sandbox`() {

@@ -1,6 +1,5 @@
 package software.medusa.codefarm.backend.stack
 
-import io.micronaut.core.type.Argument
 import io.micronaut.http.HttpRequest
 import io.micronaut.http.HttpStatus
 import io.micronaut.http.client.HttpClient
@@ -9,6 +8,7 @@ import java.net.URI
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -20,8 +20,8 @@ import kotlin.test.fail
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.TestInstance
 import software.medusa.codefarm.backend.service.Created
+import software.medusa.codefarm.backend.storage.CycleView
 import software.medusa.codefarm.backend.storage.TaskRepository
-import software.medusa.codefarm.backend.storage.TaskSummary
 import software.medusa.codefarm.backend.storage.TaskView
 import software.medusa.codefarm.backend.storage.TestDatabase
 import software.medusa.codefarm.backend.worker.FakeLlm
@@ -71,27 +71,61 @@ class TasksTest {
   private val blocking
     get() = client.toBlocking()
 
+  /** Starts each test on a cycle of its own, being edited, with no tasks. */
+  @BeforeTest
+  fun freshCycle() {
+    when (cycle().state) {
+      "running" -> post("/impl/api/cycle/stop")
+      "done" -> post("/impl/api/cycle/next")
+    }
+    for (task in cycle().tasks) {
+      blocking.exchange<Any, Any>(HttpRequest.DELETE<Any>("/impl/api/tasks/${task.id}"))
+    }
+  }
+
+  private fun cycle(): CycleView = blocking.retrieve("/impl/api/cycle", CycleView::class.java)
+
   /**
-   * Creates a task working on [repository], a fresh `acme/widget` by default, reviewed as [reviews]
-   * says, depending on the tasks of [dependsOn].
+   * Adds a draft task to the cycle, working on [repository], a fresh `acme/widget` by default,
+   * reviewed as [reviews] says, depending on the tasks of [dependsOn], its description starting
+   * with [lead] if one is given.
    */
-  private fun create(
+  private fun add(
       vararg reviews: String,
       repository: String = newRepository(),
       dependsOn: List<UUID> = emptyList(),
-  ): UUID =
-      blocking
-          .retrieve(
-              HttpRequest.POST(
-                  "/impl/api/tasks",
-                  mapOf(
-                      "description" to description.replace("acme/widget", repository),
-                      "dependsOn" to dependsOn,
-                  ) + reviews.associateWith { true },
-              ),
-              Created::class.java,
-          )
-          .id
+      lead: String = "",
+  ): UUID {
+    val id =
+        assertNotNull(
+            blocking
+                .retrieve(
+                    HttpRequest.POST(
+                        "/impl/api/cycle/tasks",
+                        mapOf(
+                            "description" to lead + description.replace("acme/widget", repository)
+                        ) + reviews.associateWith { true },
+                    ),
+                    Created::class.java,
+                )
+                .id
+        )
+    if (dependsOn.isNotEmpty()) setDependencies(id, dependsOn)
+    return id
+  }
+
+  private fun setDependencies(id: UUID, dependsOn: List<UUID>) {
+    blocking.exchange<Any, Any>(
+        HttpRequest.PUT("/impl/api/tasks/$id/dependencies", mapOf("dependsOn" to dependsOn))
+    )
+  }
+
+  /** Adds a task to the cycle, as [add] does, and runs the cycle. */
+  private fun create(vararg reviews: String): UUID {
+    val id = add(*reviews)
+    post("/impl/api/cycle/run")
+    return id
+  }
 
   private fun newRepository(): String {
     val repository = "acme/widget-${UUID.randomUUID().toString().take(8)}"
@@ -116,22 +150,35 @@ class TasksTest {
     fail("The run took too long")
   }
 
-  /** Has the agent commit a line to the README of [repository], and submit it. */
-  private fun queueWork(repository: String, line: String, call: String = "call-$line") {
-    llm.answers +=
+  /**
+   * Has the agent commit a line to the README of [repository], and submit it, answering questions
+   * that mention [mention] if one is given.
+   */
+  private fun queueWork(
+      repository: String,
+      line: String,
+      call: String = "call-$line",
+      mention: String? = null,
+  ) {
+    val answer = { text: String ->
+      if (mention == null) llm.answers += text else llm.answerMentioning(mention, text)
+    }
+    answer(
         toolCallAnswer(
             "$call-run",
             "run",
             """{"command":"echo $line >> README.md && git commit -qam $line && cat README.md",""" +
                 """"directory":"$repository"}""",
         )
-    llm.answers +=
+    )
+    answer(
         toolCallAnswer(
             "$call-submit",
             "submit",
             """{"repository":"$repository","title":"Greet","description":"Says $line"}""",
         )
-    llm.answers += textAnswer("Submitted")
+    )
+    answer(textAnswer("Submitted"))
   }
 
   @Test
@@ -187,12 +234,9 @@ class TasksTest {
     assertContains(request, """{"role":"system","content":"You are Codefarm,""")
     assertContains(request, "on the branch `$branch`")
 
-    val summaries =
-        blocking.retrieve(
-            HttpRequest.GET<Any>("/impl/api/tasks"),
-            Argument.listOf(TaskSummary::class.java),
-        )
-    assertTrue(summaries.any { it.id == id && it.stage == "published" && it.state == "done" })
+    val cycle = cycle()
+    assertEquals("done", cycle.state)
+    assertTrue(cycle.tasks.any { it.id == id && it.stage == "published" && it.state == "done" })
   }
 
   @Test
@@ -303,12 +347,16 @@ class TasksTest {
 
   @Test
   fun `waits for the tasks it depends on, then builds on their work`() {
-    val first = create("humanReview")
+    val first = add("humanReview")
     val repository = get(first).repositories.single().name
+    val second = add(repository = repository, dependsOn = listOf(first))
+    assertEquals("draft", get(second).stage)
+    assertEquals(listOf(first), cycle().tasks.single { it.id == second }.dependsOn)
+
     queueWork(repository, "Hello")
+    post("/impl/api/cycle/run")
     assertEquals("human_review", awaitRun(first).stage)
 
-    val second = create(repository = repository, dependsOn = listOf(first))
     val waiting = get(second)
     assertEquals("waiting", waiting.stage)
     assertTrue(waiting.jobs.isEmpty())
@@ -330,32 +378,90 @@ class TasksTest {
     assertEquals("Widget\nHello\nBye\n", codeHost.fileOf(repository, task.branch, "README.md"))
     assertContains(llm.requests.last(), "It builds on the published work")
     assertContains(llm.requests.last(), get(first).branch)
+    assertEquals("done", cycle().state)
   }
 
   @Test
-  fun `starts a task once the task it waited for is deleted`() {
-    val first = create("humanReview")
-    queueWork(get(first).repositories.single().name, "Hello")
+  fun `has the agent resolve the conflicts of merging the work it builds on`() {
+    val repository = newRepository()
+    val first = add(repository = repository, lead = "alpha ")
+    val second = add(repository = repository, lead = "beta ")
+    val third = add(repository = repository, dependsOn = listOf(first, second), lead = "gamma ")
+
+    // The first two run at once, each adding its own line where the other adds its own
+    queueWork(repository, "Hello", mention = "alpha ")
+    queueWork(repository, "Bye", mention = "beta ")
+    llm.answerMentioning(
+        "gamma ",
+        toolCallAnswer(
+            "resolve",
+            "run",
+            """{"command":"git status --short","directory":"$repository"}""",
+        ),
+    )
+    llm.answerMentioning("gamma ", textAnswer("Can't resolve it"))
+    post("/impl/api/cycle/run")
     awaitRun(first)
-    val second = create(dependsOn = listOf(first))
-    assertEquals("waiting", get(second).stage)
+    awaitRun(second)
 
-    llm.answers += textAnswer("Which greeting?")
-    blocking.exchange<Any, Any>(HttpRequest.DELETE<Any>("/impl/api/tasks/$first"))
-
-    val task = awaitRun(second)
+    val task = awaitRun(third)
     assertEquals("work", task.stage)
-    assertEquals(listOf("work" to "done"), task.jobs.map { it.kind to it.state })
-    assertTrue(task.dependsOn.isEmpty())
+    assertEquals("UU README.md", task.jobs.single().messages[2].content?.lines()?.get(1))
+    assertTrue(llm.requests.any { "gamma " in it && "conflicted: resolve the conflicts" in it })
   }
 
   @Test
-  fun `refuses to depend on a task that isn't there`() {
-    val exception =
+  fun `freezes the graph while the cycle runs, until it's stopped`() {
+    llm.gate = CountDownLatch(1)
+    val repository = newRepository()
+    val id = add(repository = repository)
+    post("/impl/api/cycle/run")
+    val form = mapOf("description" to "Again in https://github.com/$repository")
+
+    val frozen =
         assertFailsWith<HttpClientResponseException> {
-          create(dependsOn = listOf(UUID.randomUUID()))
+          blocking.exchange<Any, Any>(HttpRequest.PUT("/impl/api/tasks/$id", form))
         }
-    assertEquals(HttpStatus.BAD_REQUEST, exception.status)
+    assertEquals(HttpStatus.CONFLICT, frozen.status)
+    val adding =
+        assertFailsWith<HttpClientResponseException> { post("/impl/api/cycle/tasks", form) }
+    assertEquals(HttpStatus.CONFLICT, adding.status)
+
+    post("/impl/api/cycle/stop")
+    llm.gate.countDown()
+    assertEquals("cancelled", awaitRun(id).jobs.single().state)
+    assertEquals("editing", cycle().state)
+    assertEquals("draft", get(id).stage)
+
+    blocking.exchange<Any, Any>(HttpRequest.PUT("/impl/api/tasks/$id", form))
+    assertEquals("Again in https://github.com/$repository", get(id).description)
+    assertEquals(listOf(repository), get(id).repositories.map { it.name })
+
+    // Run again: it carries on its log, told of the change, rather than starting it over
+    llm.answerMentioning("The task changed", textAnswer("Done"))
+    post("/impl/api/cycle/run")
+    val task = awaitRun(id)
+    assertEquals(2, task.jobs.size)
+    assertEquals(
+        listOf(
+            "The task changed, it now reads:\n\nAgain in https://github.com/$repository",
+            "Done",
+        ),
+        task.jobs.last().messages.map { it.content },
+    )
+  }
+
+  @Test
+  fun `refuses dependencies that would loop, or aren't in the cycle`() {
+    val first = add()
+    val second = add(dependsOn = listOf(first))
+
+    for (dependsOn in listOf(listOf(second), listOf(first), listOf(UUID.randomUUID()))) {
+      val exception =
+          assertFailsWith<HttpClientResponseException> { setDependencies(first, dependsOn) }
+      assertEquals(HttpStatus.BAD_REQUEST, exception.status)
+    }
+    assertTrue(cycle().tasks.single { it.id == first }.dependsOn.isEmpty())
   }
 
   @Test
@@ -433,22 +539,21 @@ class TasksTest {
   }
 
   @Test
-  fun `deletes a task`() {
-    llm.answers += textAnswer("Done")
-    val id = create()
-    awaitRun(id)
+  fun `deletes a task while the cycle is edited`() {
+    val id = add()
 
     blocking.exchange<Any, Any>(HttpRequest.DELETE<Any>("/impl/api/tasks/$id"))
 
     val exception = assertFailsWith<HttpClientResponseException> { get(id) }
     assertEquals(HttpStatus.NOT_FOUND, exception.status)
+    assertTrue(cycle().tasks.isEmpty())
   }
 
   @Test
   fun `refuses a task that names no repository`() {
     val exception =
         assertFailsWith<HttpClientResponseException> {
-          post("/impl/api/tasks", mapOf("description" to "Fix the bug"))
+          post("/impl/api/cycle/tasks", mapOf("description" to "Fix the bug"))
         }
 
     assertEquals(HttpStatus.BAD_REQUEST, exception.status)

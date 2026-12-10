@@ -15,22 +15,44 @@ export type Message = {
 export type JobState = 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
 
 /**
- * What a task is doing: it waits for the tasks it depends on to be published, its agent works on
- * it, an AI or the person reviews the work it submitted, or the work is being published, or was.
+ * What a task is doing: it's a draft while its cycle is edited, it waits for the tasks it depends
+ * on to be published, its agent works on it, an AI or the person reviews the work it submitted, or
+ * the work is being published, or was.
  */
-export type Stage = 'waiting' | 'work' | 'ai_review' | 'human_review' | 'publish' | 'published';
+export type Stage =
+  | 'draft'
+  | 'waiting'
+  | 'work'
+  | 'ai_review'
+  | 'human_review'
+  | 'publish'
+  | 'published';
 
 /** Another task, related to the one seen. */
 export type TaskLink = { readonly id: string; readonly title: string; readonly stage: Stage };
 
-export type TaskSummary = {
+/** A task as its cycle's graph shows it. */
+export type TaskNode = {
   readonly id: string;
   readonly title: string;
-  /** When it last changed, in milliseconds since the epoch. */
-  readonly updatedAt: number;
   readonly stage: Stage;
   /** How its latest job went. */
-  readonly state?: JobState | null;
+  readonly state: JobState | null;
+  /** The tasks it depends on: the graph's edges into it. */
+  readonly dependsOn: readonly string[];
+};
+
+/**
+ * The person's cycle: while it's edited, its graph of tasks changes; once it runs, the graph is
+ * frozen until it's done, or stopped, which takes it back to editing.
+ */
+export type CycleState = 'editing' | 'running' | 'done';
+
+export type Cycle = {
+  readonly id: string;
+  readonly state: CycleState;
+  /** Its tasks, in the order they were added. */
+  readonly tasks: readonly TaskNode[];
 };
 
 /** A job of a task: a run of its agent, a review by an AI, or publishing it. */
@@ -80,13 +102,15 @@ export type Task = {
 };
 
 /**
- * How a new task goes: the reviews its work goes through before it's published, and the tasks it
- * depends on, whose published work it waits for and builds on.
+ * A draft task, as the person writes it: its title, named after its description's first line if
+ * it's left blank, what to do, linking the repositories it works on, and the reviews its work goes
+ * through before it's published.
  */
-export type TaskOptions = {
+export type TaskForm = {
+  readonly title: string;
+  readonly description: string;
   readonly aiReview: boolean;
   readonly humanReview: boolean;
-  readonly dependsOn: readonly string[];
 };
 
 export const isRunning = (state: JobState | null | undefined) =>
@@ -106,7 +130,7 @@ async function errorOf(response: Response): Promise<string> {
 }
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const response = await fetch(`/api/tasks${path}`, {
+  const response = await fetch(`/api${path}`, {
     method,
     ...(body === undefined
       ? {}
@@ -122,24 +146,40 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   ) as T;
 }
 
-export const listTasks = () => call<TaskSummary[]>('GET', '');
+export const getCycle = () => call<Cycle>('GET', '/cycle');
 
-export const getTask = (id: string) => call<Task>('GET', `/${id}`);
+/** Runs the cycle, starting its tasks as their dependencies are published. */
+export const runCycle = () => call<void>('POST', '/cycle/run');
 
-/** Creates a task, working on the repositories its description links to, and runs it. */
-export const createTask = async (description: string, options: TaskOptions) =>
-  (await call<{ id: string }>('POST', '', { description, ...options })).id;
+/** Stops the running cycle, taking it back to editing, its tasks to drafts. */
+export const stopCycle = () => call<void>('POST', '/cycle/stop');
+
+/** Starts a new cycle once the last is done. */
+export const nextCycle = () => call<void>('POST', '/cycle/next');
+
+/** Adds a draft task to the cycle being edited. */
+export const addTask = async (form: TaskForm) =>
+  (await call<{ id: string }>('POST', '/cycle/tasks', form)).id;
+
+export const editTask = (id: string, form: TaskForm) => call<void>('PUT', `/tasks/${id}`, form);
+
+/** Sets the tasks a draft task depends on, whose published work it builds on. */
+export const setDependencies = (id: string, dependsOn: readonly string[]) =>
+  call<void>('PUT', `/tasks/${id}/dependencies`, { dependsOn });
+
+export const deleteTask = (id: string) => call<void>('DELETE', `/tasks/${id}`);
+
+export const getTask = (id: string) => call<Task>('GET', `/tasks/${id}`);
 
 /** Has the task's agent work on it again, with feedback on what it did. */
 export const sendFeedback = (id: string, content: string) =>
-  call<void>('POST', `/${id}/feedback`, { content });
+  call<void>('POST', `/tasks/${id}/feedback`, { content });
 
 /** Does the task's stage again, e.g. after its job failed. */
-export const retry = (id: string) => call<void>('POST', `/${id}/retry`);
+export const retry = (id: string) => call<void>('POST', `/tasks/${id}/retry`);
 
 /** Approves the work submitted on a task waiting for the person's review, to publish it. */
-export const approve = (id: string) => call<void>('POST', `/${id}/approve`);
+export const approve = (id: string) => call<void>('POST', `/tasks/${id}/approve`);
 
-export const cancel = (id: string) => call<void>('POST', `/${id}/cancel`);
-
-export const deleteTask = (id: string) => call<void>('DELETE', `/${id}`);
+/** Stops the task's job. */
+export const cancel = (id: string) => call<void>('POST', `/tasks/${id}/cancel`);

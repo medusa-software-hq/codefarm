@@ -4,12 +4,14 @@ import java.sql.Connection
 import java.util.UUID
 
 /**
- * What a task is doing. It waits for the tasks it depends on to be published, then its agent works
- * on it until it submits work, which an AI reviews if the task asks for it, then its person if it
- * asks for that, and which is then published. A review that asks for changes sends the task back to
- * its agent, with the feedback.
+ * What a task is doing. It's a draft while its cycle is edited. Once the cycle runs, it waits for
+ * the tasks it depends on to be published, then its agent works on it until it submits work, which
+ * an AI reviews if the task asks for it, then its person if it asks for that, and which is then
+ * published. A review that asks for changes sends the task back to its agent, with the feedback.
  */
 enum class Stage(val id: String, val jobKind: String?) {
+  /** Its cycle is being edited, and so may it be. */
+  Draft("draft", null),
   /** It waits for the tasks it depends on to be published. */
   Waiting("waiting", null),
   /** Its agent works on it. */
@@ -70,14 +72,43 @@ internal fun advance(connection: Connection, taskId: UUID, stage: Stage) {
   enter(connection, taskId, nextAfter(stage, reviews))
 }
 
-/** Has the agent start on the task [taskId], from its description. */
+/** How a changed description starts, in the log of the agent that worked on the task before. */
+internal const val taskChangedLead = "The task changed, it now reads:"
+
+/**
+ * Has the agent start on the task [taskId], from its description, or carry on where it left off, if
+ * it worked on it before its cycle was stopped, told of the description if it changed since.
+ */
 internal fun start(connection: Connection, taskId: UUID, messageRows: MessageRows) {
+  val log = messageRows.ofWork(connection, taskId)
   val description =
       connection
           .query("SELECT description FROM tasks WHERE id = ?", taskId) { it.getString(1) }
           .single()
+  val told =
+      log.lastOrNull { it.role == "user" && it.content?.startsWith(taskChangedLead) == true }
+          ?.content
+          ?.removePrefix(taskChangedLead)
+          ?.trim() ?: log.firstOrNull()?.content
   val job = checkNotNull(enter(connection, taskId, Stage.Work))
-  messageRows.insert(connection, job, ChatMessage("user", description))
+  when (told) {
+    null -> messageRows.insert(connection, job, ChatMessage("user", description))
+    description -> Unit
+    else ->
+        messageRows.insert(connection, job, ChatMessage("user", "$taskChangedLead\n\n$description"))
+  }
+}
+
+/** Ends the cycle of the task [taskId] once all its tasks are published. */
+private fun endCycleIfDone(connection: Connection, taskId: UUID) {
+  connection.update(
+      """
+      UPDATE cycles c SET state = 'done'
+      WHERE c.id = (SELECT cycle_id FROM tasks WHERE id = ?) AND c.state = 'running'
+        AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.cycle_id = c.id AND t.stage <> 'published')
+      """,
+      taskId,
+  )
 }
 
 /** Whether every task the task [taskId] depends on was published. */
@@ -163,6 +194,7 @@ internal fun onDone(connection: Connection, jobId: Long, messageRows: MessageRow
     "publish" -> {
       enter(connection, done.taskId, Stage.Published)
       startUnblocked(connection, dependentsOf(connection, done.taskId), messageRows)
+      endCycleIfDone(connection, done.taskId)
     }
   }
 }
