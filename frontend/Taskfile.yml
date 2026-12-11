@@ -53,3 +53,24 @@ tasks:
     deps: [install]
     cmds:
       - corepack yarn vite
+
+  dev:mock:
+    desc: Serve the app locally against a fake backend in the browser, with sample data
+    deps: [install]
+    cmds:
+      - corepack yarn vite --mode mock
+
+  build:mock:
+    desc: Build the app with its fake backend into dist-mock/, for UI prototypes
+    deps: [install]
+    cmds:
+      - corepack yarn vite build --mode mock --outDir dist-mock
+
+  prototype:
+    desc: Upload the app with its fake backend as a UI prototype, at https://<ALIAS>-codefarm-ui.medusa-software.workers.dev
+    deps: [build:mock]
+    requires:
+      vars: [ALIAS]
+    cmds:
+      - node prototype/bundle.mjs
+      - npx --yes wrangler@4 versions upload --config prototype/wrangler.jsonc --preview-alias {{.ALIAS}}

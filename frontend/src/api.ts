@@ -89,7 +89,55 @@ export type Job = {
   readonly approved?: boolean | null;
   /** Its log: what started it, and what its agent did. */
   readonly messages: readonly Message[];
+  /**
+   * What started it, which the redesign's timeline sorts jobs by: the cycle running (`start`), the
+   * person answering the agent (`answer`), an AI review asking for changes (`ai_review`), the
+   * person's review doing so (`human_review`), other feedback, a retry, work submitted for review
+   * or publishing (`submitted`), or the person approving it (`approved`). Proposed; only the fake
+   * backend answers it.
+   */
+  readonly trigger?: JobTrigger;
+  /** When it started and ended, as ISO 8601. Proposed; only the fake backend answers them. */
+  readonly startedAt?: string;
+  readonly endedAt?: string | null;
+  /** The revision it looked at, for a review or a question; the one it made, for the agent's work. Proposed. */
+  readonly revision?: number | null;
+  readonly produced?: number | null;
+  /** The person's comment on approving, kept for the record; nothing acts on it. Proposed. */
+  readonly comment?: string | null;
 };
+
+export type Checks = 'running' | 'passed' | 'failed';
+
+/**
+ * A revision of the task's work: the head commit of its pull request in each repository, once CI
+ * passed in all of them, which is what a review round looks at. Proposed; only the fake backend
+ * answers it.
+ */
+export type Revision = {
+  readonly number: number;
+  readonly createdAt: string;
+  readonly repositories: readonly {
+    readonly name: string;
+    readonly number: number;
+    readonly url: string;
+    readonly sha: string;
+    readonly checks: Checks;
+    /** The same repository's head in the revision before, to compare with. */
+    readonly previousSha: string | null;
+  }[];
+};
+
+export type JobTrigger =
+  | 'question'
+  | 'start'
+  | 'answer'
+  | 'ai_review'
+  | 'human_review'
+  | 'feedback'
+  | 'retry'
+  | 'submitted'
+  | 'approved';
 
 /**
  * A repository the task works on, as `owner/name` on GitHub, what the agent submitted there, to be
@@ -97,6 +145,13 @@ export type Job = {
  */
 export type Repository = {
   readonly name: string;
+  /** Its pull request's number, opened as a draft at the agent's first push. Proposed. */
+  readonly number?: number | null;
+  /** Whether the pull request is still a draft, until the task is published. Proposed. */
+  readonly draft?: boolean;
+  /** The branch's head commit, and how CI went on it. Proposed. */
+  readonly headSha?: string | null;
+  readonly checks?: Checks | null;
   readonly title?: string | null;
   readonly description?: string | null;
   readonly pullRequestUrl?: string | null;
@@ -120,6 +175,8 @@ export type Task = {
   readonly dependents: readonly TaskLink[];
   /** Its jobs, in order. */
   readonly jobs: readonly Job[];
+  /** The revisions its agent made, in order. Proposed. */
+  readonly revisions?: readonly Revision[];
 };
 
 /**
@@ -207,20 +264,32 @@ export const deleteTask = (id: string) => call<void>('DELETE', `/tasks/${id}`);
 export const getTask = (id: string) => call<Task>('GET', `/tasks/${id}`);
 
 /** Has the task's agent work on it again, with feedback on what it did. */
-export const sendFeedback = (id: string, content: string) =>
-  call<void>('POST', `/tasks/${id}/feedback`, { content });
+export const sendFeedback = (
+  id: string,
+  content: string,
+  kind: 'changes' | 'question' = 'changes',
+) => call<void>('POST', `/tasks/${id}/feedback`, { content, kind });
 
 /** Does the task's stage again, e.g. after its job failed. */
 export const retry = (id: string) => call<void>('POST', `/tasks/${id}/retry`);
 
 /** Approves the work submitted on a task waiting for the person's review, to publish it. */
-export const approve = (id: string) => call<void>('POST', `/tasks/${id}/approve`);
+/** Approves the work; a comment is kept with the approval, for the record, but nothing acts on it. Proposed. */
+export const approve = (id: string, comment?: string) =>
+  call<void>('POST', `/tasks/${id}/approve`, comment ? { comment } : undefined);
 
 /** Stops the task's job. */
 export const cancel = (id: string) => call<void>('POST', `/tasks/${id}/cancel`);
 
 /** A repository Codefarm's tasks may work on, as `owner/name` on GitHub. */
-export type ListedRepository = { readonly name: string };
+export type ListedRepository = {
+  readonly name: string;
+  /** Whether an unpublished task works on it, so it can't be removed now. Proposed. */
+  readonly inUse?: boolean;
+};
+
+/** How many repositories one task may work on. Proposed: the service's limit, shown up front. */
+export const maxTaskRepositories = 5;
 
 /** The repositories tasks may work on, by name. */
 export const getRepositories = () => call<ListedRepository[]>('GET', '/repositories');

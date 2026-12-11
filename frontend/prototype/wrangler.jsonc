@@ -1,0 +1,12 @@
+// UI prototypes: the frontend with its fake backend, served by a Worker on workers.dev. Each
+// prototype is a version uploaded with a preview alias of its own: `task frontend:prototype`.
+// The files are bundled into the Worker itself rather than uploaded as static assets, whose upload
+// authenticates with a token of its own that the agent proxy would replace.
+{
+  "name": "codefarm-ui",
+  "account_id": "b703ded0019355a0913800063af2a5f5",
+  "main": "../dist-prototype/worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": true,
+}

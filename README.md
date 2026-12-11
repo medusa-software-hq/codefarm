@@ -19,6 +19,10 @@ The local stack (`backend/local-stack`) starts a fresh embedded PostgreSQL, the 
 
 The frontend's dev server stands in for the Gateway, forwarding `/api/*` to the service, which names a fixed caller locally instead of reading IAP's headers. Programs call the API with keys made in the frontend, under "API keys", at `http://localhost:8082/impl/api/*`.
 
+### UI prototypes
+
+`task frontend:dev:mock` serves the frontend against a fake of the service in the browser (`frontend/src/mock`), with sample cycles and tasks whose jobs play out over time, so the UI can be worked on with no backend. A badge in the corner starts the sample data over. `task frontend:prototype ALIAS=<name>` uploads that build to `https://<name>-codefarm-ui.medusa-software.workers.dev`, a public preview on Cloudflare with no real data, given `CLOUDFLARE_API_TOKEN`.
+
 ## API keys
 
 People call the API from programs with keys of their own, each acting as the person who made it: `Authorization: Bearer cf_…`, at the environment's `api.` host in place of its `app.` one, e.g. `https://api.staging.codefarm.internal.medusa.software/cycles`, where the paths are the frontend's without `/api`. IAP isn't on for that host, so it signs nobody in.

@@ -10,6 +10,8 @@ node_modules/
 !**/.yarn/sdks
 !**/.yarn/versions
 dist/
+dist-mock/
+dist-prototype/
 
 # Gradle and Kotlin state and build outputs
 .gradle/
