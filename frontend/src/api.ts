@@ -40,6 +40,13 @@ export type TaskNode = {
   readonly state: JobState | null;
   /** The tasks it depends on: the graph's edges into it. */
   readonly dependsOn: readonly string[];
+  /** The repositories it works on, as `owner/name`, in order. */
+  readonly repositories: readonly string[];
+  /**
+   * What its job is doing now, in a few words, while it's queued or running: e.g. its worker's
+   * step, the last line the agent is writing, or the tool it called last.
+   */
+  readonly activity: string | null;
 };
 
 /**
@@ -220,7 +227,17 @@ export const approve = (id: string) => call<void>('POST', `/tasks/${id}/approve`
 export const cancel = (id: string) => call<void>('POST', `/tasks/${id}/cancel`);
 
 /** A repository Codefarm's tasks may work on, as `owner/name` on GitHub. */
-export type ListedRepository = { readonly name: string };
+export type ListedRepository = {
+  readonly name: string;
+  /** Whether a task that wasn't published works on it, so it can't be taken off the list now. */
+  readonly inUse: boolean;
+};
+
+/** How many repositories one task may work on, as the service allows. */
+export const maxTaskRepositories = 5;
+
+/** How long a task's title is at most, as the service cuts it. */
+export const maxTitleLength = 60;
 
 /** The repositories tasks may work on, by name. */
 export const getRepositories = () => call<ListedRepository[]>('GET', '/repositories');

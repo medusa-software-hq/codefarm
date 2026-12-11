@@ -5,7 +5,10 @@
   "version": "0.0.0",
   "dependencies": {
     "@dagrejs/dagre": "^3.1.4",
+    "@floating-ui/react": "^0.27.20",
     "@xyflow/react": "^13.0.3",
+    "dompurify": "^3.5.1",
+    "marked": "^18.4.1",
     "react": "^19.3.0",
     "react-dom": "^19.3.0"
   },
