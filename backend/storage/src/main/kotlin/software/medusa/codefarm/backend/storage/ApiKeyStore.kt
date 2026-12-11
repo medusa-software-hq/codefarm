@@ -66,11 +66,11 @@ class ApiKeyStore(private val dataSource: DataSource) {
         owner,
     ) {
       ApiKeyView(
-          id = it.getObject(1, UUID::class.java),
-          name = it.getString(2),
-          prefix = it.getString(3),
-          createdAt = it.getTimestamp(4).toInstant(),
-          lastUsedAt = it.getTimestamp(5)?.toInstant(),
+          id = it.getObject("id", UUID::class.java),
+          name = it.getString("name"),
+          prefix = it.getString("prefix"),
+          createdAt = it.getTimestamp("created_at").toInstant(),
+          lastUsedAt = it.getTimestamp("last_used_at")?.toInstant(),
       )
     }
   }
@@ -135,7 +135,8 @@ class ApiKeyStore(private val dataSource: DataSource) {
       val (id, owner) =
           connection
               .query("SELECT id, owner, owner_email FROM api_keys WHERE hash = ?", hashOf(key)) {
-                it.getObject(1, UUID::class.java) to ApiKeyOwner(it.getString(2), it.getString(3))
+                val owner = ApiKeyOwner(it.getString("owner"), it.getString("owner_email"))
+                it.getObject("id", UUID::class.java) to owner
               }
               .singleOrNull() ?: return@transaction null
       connection.update(
