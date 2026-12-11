@@ -1952,3 +1952,8 @@
   border: 1px solid var(--line);
   color: #8a8880;
 }
+.v2 button.v2-new-task:hover:not(:disabled) {
+  background: #2443e6;
+  border-color: #2443e6;
+  color: white;
+}
