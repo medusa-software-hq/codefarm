@@ -45,24 +45,15 @@ data object ServiceStarter {
 
     fun closeAll() = opened.asReversed().forEach { runCatching { it.close() } }
 
-    return runCatching {
+    val started = runCatching {
       // A start that fails here must not leave the pool open behind it
       Database.migrate(dataSource)
 
-      val main =
-          serve(port, dataSource, callerSource, workerWake, manageApiKeys = true).also {
-            opened += it
-          }
-      val api = apiPort?.let {
-        serve(
-                it,
-                dataSource,
-                ApiKeyCallerSource(ApiKeyStore(dataSource)),
-                workerWake,
-                manageApiKeys = false,
-            )
-            .also { server -> opened += server }
-      }
+      val main = serve(port, dataSource, callerSource, workerWake, manageApiKeys = true)
+      opened += main
+      val apiKeys = ApiKeyCallerSource(ApiKeyStore(dataSource))
+      val api = apiPort?.let { serve(it, dataSource, apiKeys, workerWake, manageApiKeys = false) }
+      api?.let { opened += it }
 
       object : ServiceHandle {
         override val port = main.port
@@ -71,8 +62,8 @@ data object ServiceStarter {
         override fun close() = closeAll()
       }
     }
-        .onFailure { closeAll() }
-        .getOrThrow()
+
+    return started.onFailure { closeAll() }.getOrThrow()
   }
 
   /** Serves the API on [port], to callers told by [callerSource]. */
@@ -105,11 +96,9 @@ data object ServiceStarter {
             )
             .start()
 
-    val server = runCatching {
-      context.getBean(EmbeddedServer::class.java).start()
-    }.onFailure { context.close() }.getOrThrow()
+    val server = runCatching { context.getBean(EmbeddedServer::class.java).start() }
 
-    return Server(context, server)
+    return Server(context, server.onFailure { context.close() }.getOrThrow())
   }
 
   /** One of the service's servers, and the context it runs in. */
