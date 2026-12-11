@@ -167,7 +167,7 @@ export function CycleView({
           </Tip>
           {total > 0 && (
             <span className="v2-cycle-progress">
-              <span className="v2-progress wide">
+              <span key={cycle.id} className="v2-progress wide">
                 <span style={{ width: `${(100 * published) / total}%` }} />
               </span>
               {published} of {total} published
@@ -313,6 +313,7 @@ export function CycleView({
             <NewTaskButton cycle={cycle} onCompose={onCompose} floating />
           </div>
           <Graph
+            key={cycle.id}
             cycle={cycle}
             selectedId={selected}
             panelOpen={selected !== null}

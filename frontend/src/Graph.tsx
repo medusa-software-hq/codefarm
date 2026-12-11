@@ -149,7 +149,8 @@ function Flow({ cycle, selectedId, panelOpen, onSelect, onConnect, onDisconnect 
         void fitView({ padding: 0.2, maxZoom: 1, duration: fitted ? 200 : 0 }).then(() =>
           setFitted(true),
         ),
-      fitDelay,
+      // The first fit needs no wait: the flow measured itself when it mounted
+      fitted ? fitDelay : 0,
     );
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -178,7 +179,7 @@ function Flow({ cycle, selectedId, panelOpen, onSelect, onConnect, onDisconnect 
       fitView
       fitViewOptions={{ padding: 0.2, maxZoom: 1 }}
       // Hidden until fitted, so it never shows at the wrong place and then jumps
-      style={{ opacity: fitted ? 1 : 0, transition: 'opacity 120ms' }}
+      style={{ opacity: fitted ? 1 : 0 }}
     >
       <Background />
       <Controls showInteractive={false} />
