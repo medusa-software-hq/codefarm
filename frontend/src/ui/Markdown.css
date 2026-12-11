@@ -1,0 +1,160 @@
+.markdown {
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.markdown > :first-child {
+  margin-top: 0;
+}
+
+.markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.markdown h1,
+.markdown h2,
+.markdown h3,
+.markdown h4 {
+  font-size: 14px;
+  font-weight: 650;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--text);
+  margin: 16px 0 6px;
+}
+
+.markdown h1 {
+  font-size: 16px;
+}
+
+.markdown p,
+.markdown ul,
+.markdown ol {
+  margin: 6px 0;
+}
+
+.markdown ul,
+.markdown ol {
+  padding-left: 20px;
+}
+
+.markdown li {
+  margin: 2px 0;
+}
+
+.markdown code {
+  font-size: 12px;
+  background: var(--tag);
+  border-radius: 4px;
+  padding: 1px 4px;
+}
+
+.markdown pre {
+  background: var(--text);
+  color: #e9e8e4;
+  border-radius: var(--radius-small);
+  padding: 10px 12px;
+  overflow-x: auto;
+}
+
+.markdown pre code {
+  background: none;
+  padding: 0;
+  color: inherit;
+}
+
+.markdown table {
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.markdown th,
+.markdown td {
+  border: 1px solid var(--line);
+  padding: 4px 8px;
+}
+
+.markdown blockquote {
+  margin: 8px 0;
+  padding: 4px 12px;
+  color: var(--muted);
+  border-left: 3px solid var(--line);
+}
+
+.markdown input[type='checkbox'] {
+  margin-right: 6px;
+}
+
+/* The editor, as GitHub's comment box */
+
+.editor {
+  border: 1px solid #d0d7de;
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.editor-tabs {
+  display: flex;
+  padding: 8px 8px 0;
+  background: #f6f8fa;
+  border-bottom: 1px solid #d0d7de;
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+
+.editor-tabs button {
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: var(--radius-small) var(--radius-small) 0 0;
+  background: transparent;
+  padding: 7px 14px;
+  margin-bottom: -1px;
+  color: #57606a;
+  font-size: 13px;
+}
+
+.editor-tabs button:hover:not(:disabled) {
+  background: transparent;
+  border-color: transparent;
+  color: #1f2328;
+}
+
+.editor-tabs button.active,
+.editor-tabs button.active:hover:not(:disabled) {
+  background: var(--surface);
+  border-color: #d0d7de;
+  color: #1f2328;
+}
+
+.editor-body {
+  padding: 8px;
+}
+
+.editor-body textarea {
+  display: block;
+  width: 100%;
+  resize: vertical;
+  border: 1px solid #d0d7de;
+  background: #f6f8fa;
+  padding: 8px 10px;
+}
+
+.editor-body textarea:focus {
+  background: var(--surface);
+  outline: none;
+  border-color: #0969da;
+  box-shadow: 0 0 0 1px #0969da;
+}
+
+.editor-preview {
+  padding: 8px 10px;
+  max-height: 420px;
+  overflow-y: auto;
+}
+
+.editor-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px 8px;
+  font-size: 12px;
+}

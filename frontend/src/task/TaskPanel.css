@@ -1,0 +1,366 @@
+.panel {
+  width: min(560px, 46vw);
+  overflow-y: auto;
+  padding-bottom: 32px;
+  background: var(--surface);
+  border-left: 1px solid var(--line);
+}
+
+.panel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 18px 20px 10px;
+}
+
+.panel-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.panel-pull-requests {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.panel-pull-request {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--done);
+  background: var(--done-soft);
+  border: 1px solid var(--done-line);
+  border-radius: 999px;
+  padding: 2px 9px;
+  text-decoration: none;
+}
+
+.panel-pull-request:hover {
+  text-decoration: underline;
+}
+
+.panel-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  gap: 4px;
+  padding: 0 20px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+
+.panel-tabs button {
+  border: none;
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  margin-bottom: -1px;
+  padding: 10px 12px;
+  color: var(--muted);
+  font-weight: 550;
+}
+
+.panel-tabs button:hover:not(:disabled) {
+  border: none;
+  border-bottom: 2px solid var(--line);
+  background: none;
+}
+
+.panel-tabs button.active,
+.panel-tabs button.active:hover:not(:disabled) {
+  color: var(--text);
+  border-bottom: 2px solid var(--text);
+}
+
+.panel-tabs button:disabled {
+  opacity: 1;
+}
+
+.panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 16px 20px;
+  animation: var(--arrive);
+}
+
+.panel-body.waiting {
+  gap: 22px;
+  animation: none;
+}
+
+/* The definition */
+
+.definition-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  min-height: 46px;
+  padding: 8px 10px;
+  font-size: 13px;
+  border-radius: var(--radius-small);
+  color: var(--muted);
+  background: var(--subtle);
+}
+
+.definition-bar.draft {
+  color: var(--text);
+  background: var(--accent-soft);
+}
+
+.definition-properties {
+  display: grid;
+  grid-template-columns: 110px 1fr;
+  gap: 8px 12px;
+  margin: 0;
+  font-size: 13px;
+}
+
+.definition-properties dt {
+  color: var(--muted);
+}
+
+.definition-properties dd {
+  margin: 0;
+}
+
+.definition-properties code {
+  font-size: 12px;
+}
+
+.definition-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.definition-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  font-size: 13px;
+  white-space: normal;
+  text-align: left;
+}
+
+.definition-description {
+  position: relative;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.definition-description.folded {
+  max-height: 420px;
+  overflow: hidden;
+}
+
+.definition-description.folded::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 90px;
+  background: linear-gradient(transparent, var(--surface));
+}
+
+.definition-more {
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  z-index: 1;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.1);
+}
+
+/* The run */
+
+.run-log {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.run-job {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.run-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 6px 0 2px;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.run-divider::before,
+.run-divider::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--line);
+}
+
+.run-note {
+  margin: 0;
+  font-size: 13px;
+  font-style: italic;
+  color: var(--muted);
+}
+
+.run-bubble {
+  align-self: flex-end;
+  max-width: 88%;
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 8px 12px;
+  background: var(--accent-soft);
+  border-radius: 12px 12px 4px 12px;
+}
+
+.run-said {
+  margin: 4px 0;
+}
+
+.run-said.streaming > :last-child::after {
+  content: '▍';
+  animation: pulse 1s infinite;
+}
+
+.run-tool > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 8px;
+  font-size: 12px;
+  background: var(--subtle);
+  border-radius: var(--radius-small);
+  list-style: none;
+  cursor: pointer;
+}
+
+.run-tool-name {
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.run-tool-subject {
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.run-tool pre {
+  margin: 4px 0 6px;
+  padding: 8px 10px;
+  font-size: 11px;
+  color: #e9e8e4;
+  background: var(--text);
+  border-radius: var(--radius-small);
+  overflow-x: auto;
+}
+
+.run-error {
+  margin: 0;
+  padding: 8px 10px;
+  color: var(--failed);
+  background: var(--failed-soft);
+  border-radius: var(--radius-small);
+}
+
+.run-pull-requests {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.run-pull-requests li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.run-now {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  background: var(--running-soft);
+  border-radius: var(--radius-small);
+}
+
+.run-now .live-line {
+  flex: 1;
+}
+
+.spinner {
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--line);
+  border-top-color: var(--running);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+.review-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--done);
+  border-radius: var(--radius);
+}
+
+.review-card.changes {
+  border-left-color: var(--attention);
+  background: var(--attention-soft);
+}
+
+.review-card.running {
+  border-left-color: var(--running);
+}
+
+.review-card.failed {
+  border-left-color: var(--failed);
+  background: var(--failed-soft);
+}
+
+.review-card.stopped {
+  border-left-color: var(--faint);
+}
+
+.review-card-verdict {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.review-card.changes .review-card-verdict {
+  color: var(--attention);
+}
+
+.review-card.approved .review-card-verdict {
+  color: var(--done);
+}
+
+.review-card button {
+  font-size: 12px;
+}
+
+.review-card p {
+  margin: 0;
+}
