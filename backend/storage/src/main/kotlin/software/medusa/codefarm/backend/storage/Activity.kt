@@ -41,7 +41,7 @@ private fun callSummary(function: String): String {
 }
 
 /** [json] read as a [type], or null if it isn't one. */
-private fun <T> parsed(json: String, type: Class<T>): T? =
+private fun <T : Any> parsed(json: String, type: Class<T>): T? =
     try {
       activityMapper.readValue(json, type)
     } catch (_: IOException) {
