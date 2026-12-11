@@ -14,6 +14,7 @@ import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -256,7 +257,11 @@ class TasksTest {
 
     val cycle = cycle()
     assertEquals("done", cycle.state)
-    assertTrue(cycle.tasks.any { it.id == id && it.stage == "published" && it.state == "done" })
+    assertTrue(
+        cycle.tasks.any {
+          it.id == id && it.stage == "published" && it.state == "done" && it.activity == null
+        }
+    )
   }
 
   @Test
@@ -675,25 +680,28 @@ class TasksTest {
                 .id
         )
     assertEquals(listOf(repository), get(id).repositories.map { it.name })
+    assertEquals(listOf(repository), cycle().tasks.single { it.id == id }.repositories)
+    assertTrue(listed().single { it.name == repository }.inUse)
 
     val used = assertFailsWith<HttpClientResponseException> { removeRepository(repository) }
     assertEquals(HttpStatus.CONFLICT, used.status)
     assertTrue(repository in repositories())
 
     blocking.exchange<Any, Any>(HttpRequest.DELETE<Any>("/impl/api/tasks/$id"))
+    assertFalse(listed().single { it.name == repository }.inUse)
     removeRepository(repository)
     assertTrue(repository !in repositories())
     val gone = assertFailsWith<HttpClientResponseException> { removeRepository(repository) }
     assertEquals(HttpStatus.NOT_FOUND, gone.status)
   }
 
-  private fun repositories(): List<String> =
-      blocking
-          .retrieve(
-              HttpRequest.GET<Any>("/impl/api/repositories"),
-              Argument.listOf(Repository::class.java),
-          )
-          .map { it.name }
+  private fun repositories(): List<String> = listed().map { it.name }
+
+  private fun listed(): List<Repository> =
+      blocking.retrieve(
+          HttpRequest.GET<Any>("/impl/api/repositories"),
+          Argument.listOf(Repository::class.java),
+      )
 
   private fun removeRepository(name: String) {
     blocking.exchange<Any, Any>(HttpRequest.DELETE<Any>("/impl/api/repositories/$name"))

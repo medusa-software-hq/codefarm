@@ -1,5 +1,6 @@
 package software.medusa.codefarm.backend.storage
 
+import io.micronaut.serde.ObjectMapper
 import java.sql.Connection
 import java.util.UUID
 
@@ -144,23 +145,84 @@ internal fun tasksOf(connection: Connection, id: UUID): List<TaskNode> {
             it.getObject(1, UUID::class.java) to it.getObject(2, UUID::class.java)
           }
           .groupBy({ it.first }, { it.second })
+  val repositories =
+      connection
+          .query(
+              """
+              SELECT r.task_id, r.repository FROM task_repositories r
+              JOIN tasks t ON t.id = r.task_id WHERE t.cycle_id = ? ORDER BY r.position
+              """,
+              id,
+          ) {
+            it.getObject(1, UUID::class.java) to it.getString(2)
+          }
+          .groupBy({ it.first }, { it.second })
   return connection.query(
       """
-      SELECT t.id, t.title, t.stage,
-        (SELECT j.state FROM jobs j WHERE j.task_id = t.id ORDER BY j.id DESC LIMIT 1) AS state
-      FROM tasks t WHERE t.cycle_id = ? ORDER BY t.created_at, t.id
+      SELECT t.id, t.title, t.stage, j.state, j.step, right(j.partial, $partialTail) AS partial,
+        (SELECT m.tool_calls -> -1 -> 'function' FROM messages m
+          WHERE m.job_id = j.id ORDER BY m.id DESC LIMIT 1) AS last_call
+      FROM tasks t
+      LEFT JOIN LATERAL (
+        SELECT id, state, step, partial FROM jobs WHERE task_id = t.id ORDER BY id DESC LIMIT 1
+      ) j ON true
+      WHERE t.cycle_id = ? ORDER BY t.created_at, t.id
       """,
       id,
   ) {
     val taskId = it.getObject("id", UUID::class.java)
+    val state = it.getString("state")
     TaskNode(
         taskId,
         it.getString("title"),
         it.getString("stage"),
-        it.getString("state"),
+        state,
         dependencies[taskId].orEmpty(),
+        repositories[taskId].orEmpty(),
+        activityOf(state, it.getString("step"), it.getString("partial"), it.getString("last_call")),
     )
   }
+}
+
+/** How much of the end of what the agent is writing is read, to show its last line. */
+private const val partialTail = 400
+
+/** How long an activity is at most, in characters. */
+private const val activityLength = 80
+
+private val activityMapper = ObjectMapper.getDefault()
+
+/**
+ * What a job in [state] is doing now, in a few words, if it's queued or running: its [step], the
+ * last line of what the agent is writing ([partial]), or the tool it called last ([lastCall], the
+ * call's `function` as the API gives it).
+ */
+internal fun activityOf(
+    state: String?,
+    step: String?,
+    partial: String?,
+    lastCall: String?,
+): String? =
+    when {
+      state == "queued" -> "Queued"
+      state != "running" -> null
+      !step.isNullOrBlank() -> "$step…"
+      !partial.isNullOrBlank() ->
+          partial.trimEnd().substringAfterLast('\n').takeLast(activityLength)
+      lastCall != null -> callSummary(lastCall)
+      else -> "Thinking…"
+    }
+
+/** A tool's call, as `name command` or `name path`, from its `function` as the API gives it. */
+private fun callSummary(function: String): String {
+  val call =
+      runCatching { activityMapper.readValue(function, ToolCallFunction::class.java) }.getOrNull()
+          ?: return "Thinking…"
+  val arguments = runCatching {
+    activityMapper.readValue(call.arguments, Map::class.java)
+  }.getOrNull()
+  val subject = (arguments?.get("command") ?: arguments?.get("path"))?.toString()
+  return listOfNotNull(call.name, subject).joinToString(" ").take(activityLength)
 }
 
 /**
