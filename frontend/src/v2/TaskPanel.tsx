@@ -8,14 +8,12 @@ import {
   type ToolCall,
   approve,
   cancel,
-  deleteTask,
-  editTask,
   getTask,
   retry,
   sendFeedback,
-  setDependencies,
 } from '../api.ts';
 import { liveLine } from './CycleView.tsx';
+import { Markdown } from './Markdown.tsx';
 import {
   lastWords,
   pipelineOf,
@@ -25,12 +23,15 @@ import {
   taskStatus,
   verdictOf,
 } from './model.ts';
-import { TaskFields, type Fields } from './NewTask.tsx';
+import { TaskDialog } from './NewTask.tsx';
+
+type Tab = 'definition' | 'run';
 
 /**
- * A task beside its cycle, led by what to do with it now: review and approve its work, answer its
- * agent, retry it, or edit it while it's a draft. Below come its pull requests, its neighbours in
- * the graph, and what its jobs did, the latest open.
+ * A task beside its cycle. What needs the person comes first, above everything: approving its
+ * work, answering its agent, or trying again. Then two tabs: its definition, read-only and frozen
+ * once it has started, edited in the task dialog while it's a draft; and its run, with its pull
+ * requests and a tab for each of its jobs.
  */
 export function TaskPanel({
   id,
@@ -50,6 +51,8 @@ export function TaskPanel({
   readonly onError: (error: unknown) => void;
 }) {
   const [task, setTask] = useState<Task | null>(null);
+  const [tab, setTab] = useState<Tab | null>(null);
+  const [editing, setEditing] = useState(false);
 
   const reload = async () => {
     try {
@@ -81,7 +84,9 @@ export function TaskPanel({
   }
 
   const status = taskStatus(task, cycle.state);
-  const draft = task.stage === 'draft' && (cycle.state === 'editing' || cycle.state === 'draft');
+  const editable = task.stage === 'draft' && (cycle.state === 'editing' || cycle.state === 'draft');
+  // A task that has run opens on its run, one that hasn't on its definition
+  const shown: Tab = tab ?? (task.jobs.length > 0 ? 'run' : 'definition');
 
   return (
     <aside className="v2-panel">
@@ -92,7 +97,6 @@ export function TaskPanel({
             {status.label}
           </div>
           <h2>{task.title}</h2>
-          <code className="v2-branch">{task.branch}</code>
         </div>
         <button className="v2-icon-button" onClick={onClose} title="Close (Esc)">
           ×
@@ -101,96 +105,322 @@ export function TaskPanel({
 
       {task.stage !== 'draft' && <Pipeline task={task} />}
 
-      {draft ? (
-        <DraftEditor
-          key={task.id}
+      {status.ask !== undefined && <NextStep task={task} cycle={cycle} act={act} />}
+
+      <div className="v2-tabs" role="tablist">
+        <button
+          role="tab"
+          className={shown === 'definition' ? 'active' : ''}
+          onClick={() => setTab('definition')}
+        >
+          Definition
+          {!editable && (
+            <span className="v2-lock" title="Frozen">
+              🔒
+            </span>
+          )}
+        </button>
+        <button
+          role="tab"
+          className={shown === 'run' ? 'active' : ''}
+          onClick={() => setTab('run')}
+        >
+          Run
+          {task.jobs.length > 0 && <span className="v2-count">{task.jobs.length}</span>}
+        </button>
+      </div>
+
+      {shown === 'definition' ? (
+        <Definition
           task={task}
           cycle={cycle}
-          repositories={repositories}
-          onSave={(fields) =>
-            act(async () => {
-              await editTask(task.id, fields);
-              await setDependencies(task.id, fields.dependsOn);
-            })
-          }
-          onDelete={() =>
-            act(async () => {
-              await deleteTask(task.id);
-              onClose();
-            })
-          }
+          editable={editable}
+          onEdit={() => setEditing(true)}
+          onOpen={onOpen}
         />
       ) : (
-        <>
-          <NextStep task={task} cycle={cycle} act={act} />
-
-          <section className="v2-section">
-            <h3>What to do</h3>
-            <p className="v2-description">{task.description}</p>
-          </section>
-
-          <section className="v2-section">
-            <h3>Pull requests</h3>
-            <ul className="v2-prs">
-              {task.repositories.map((repository) => (
-                <li key={repository.name}>
-                  <span className="v2-repo">{shortName(repository.name)}</span>
-                  {repository.pullRequestUrl ? (
-                    <a href={repository.pullRequestUrl} target="_blank" rel="noreferrer">
-                      {repository.title ?? 'Pull request'} ↗
-                    </a>
-                  ) : repository.title ? (
-                    <span>
-                      {repository.title}{' '}
-                      <span className="v2-muted">· submitted, not published</span>
-                    </span>
-                  ) : (
-                    <span className="v2-muted">nothing submitted yet</span>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </section>
-        </>
+        <Run task={task} cycle={cycle} act={act} showNext={status.ask === undefined} />
       )}
 
-      {(task.dependsOn.length > 0 || task.dependents.length > 0) && (
-        <section className="v2-section">
-          <h3>Dependencies</h3>
-          {task.dependsOn.length > 0 && (
-            <div className="v2-links">
-              <span className="v2-muted">Builds on</span>
+      {editing && (
+        <TaskDialog
+          cycle={cycle}
+          task={task}
+          repositories={repositories}
+          onClose={() => setEditing(false)}
+          onSaved={async () => {
+            setEditing(false);
+            await reload();
+            await onChanged();
+          }}
+          onDeleted={async () => {
+            setEditing(false);
+            await onChanged();
+            onClose();
+          }}
+          onError={onError}
+        />
+      )}
+    </aside>
+  );
+}
+
+/** Why a task's definition can't change now. */
+function frozenReason(task: Task, cycle: Cycle): string {
+  if (cycle.state === 'past') {
+    return 'This cycle is over.';
+  }
+  if (task.stage === 'draft') {
+    return 'Stop the cycle to edit tasks that haven\u2019t started.';
+  }
+  if (task.stage === 'waiting') {
+    return 'Frozen while the cycle runs. Stop the cycle to change it before it starts.';
+  }
+  return 'Frozen: the agent started from this definition. To change course, give it feedback.';
+}
+
+const reviewsText = (task: Task) =>
+  task.aiReview && task.humanReview
+    ? 'An AI, then you'
+    : task.aiReview
+      ? 'An AI only'
+      : task.humanReview
+        ? 'You only'
+        : 'None: published as soon as it\u2019s submitted';
+
+/** The task's definition, read-only, in full: what to do, where, after what, and the reviews. */
+function Definition({
+  task,
+  cycle,
+  editable,
+  onEdit,
+  onOpen,
+}: {
+  readonly task: Task;
+  readonly cycle: Cycle;
+  readonly editable: boolean;
+  readonly onEdit: () => void;
+  readonly onOpen: (id: string) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const long = task.description.length > 900;
+  return (
+    <div className="v2-tab-body">
+      <div className={`v2-definition-bar${editable ? '' : ' frozen'}`}>
+        {editable ? (
+          <>
+            <span className="v2-muted">A draft: it can change until the cycle runs.</span>
+            <button className="primary" onClick={onEdit}>
+              Edit
+            </button>
+          </>
+        ) : (
+          <span>🔒 {frozenReason(task, cycle)}</span>
+        )}
+      </div>
+
+      <dl className="v2-props">
+        <dt>Repositories</dt>
+        <dd>
+          <span className="v2-repos">
+            {task.repositories.map(({ name }) => (
+              <span key={name} className="v2-repo" title={name}>
+                {name}
+              </span>
+            ))}
+          </span>
+        </dd>
+        <dt>Starts after</dt>
+        <dd>
+          {task.dependsOn.length === 0 ? (
+            <span className="v2-muted">Nothing: starts when the cycle runs</span>
+          ) : (
+            <span className="v2-links">
               {task.dependsOn.map((link) => (
                 <button key={link.id} className="v2-link" onClick={() => onOpen(link.id)}>
                   <span className={`v2-dot ${statusOf(link.stage, null, cycle.state).tone}`} />
                   {link.title}
                 </button>
               ))}
-            </div>
+            </span>
           )}
-          {task.dependents.length > 0 && (
-            <div className="v2-links">
-              <span className="v2-muted">Unblocks</span>
-              {task.dependents.map((link) => (
-                <button key={link.id} className="v2-link" onClick={() => onOpen(link.id)}>
-                  <span className={`v2-dot ${statusOf(link.stage, null, cycle.state).tone}`} />
-                  {link.title}
-                </button>
-              ))}
-            </div>
-          )}
-        </section>
-      )}
+        </dd>
+        {task.dependents.length > 0 && (
+          <>
+            <dt>Unblocks</dt>
+            <dd>
+              <span className="v2-links">
+                {task.dependents.map((link) => (
+                  <button key={link.id} className="v2-link" onClick={() => onOpen(link.id)}>
+                    <span className={`v2-dot ${statusOf(link.stage, null, cycle.state).tone}`} />
+                    {link.title}
+                  </button>
+                ))}
+              </span>
+            </dd>
+          </>
+        )}
+        <dt>Reviewed by</dt>
+        <dd>{reviewsText(task)}</dd>
+        <dt>Branch</dt>
+        <dd>
+          <code>{task.branch}</code>
+        </dd>
+      </dl>
 
-      {task.jobs.length > 0 && (
-        <section className="v2-section">
-          <h3>Activity</h3>
-          {[...task.jobs].reverse().map((job, index) => (
-            <JobView key={task.jobs.length - index} job={job} open={index === 0} />
+      <div className={`v2-description-box${long && !expanded ? ' clipped' : ''}`}>
+        <Markdown text={task.description} />
+        {long && !expanded && (
+          <button className="v2-show-more" onClick={() => setExpanded(true)}>
+            Show all
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const jobLabels = { work: 'Agent', review: 'AI review', publish: 'Publish' } as const;
+
+const jobMark = (job: Job) =>
+  job.state === 'running' || job.state === 'queued'
+    ? 'running'
+    : job.state === 'failed'
+      ? 'failed'
+      : job.state === 'cancelled'
+        ? 'attention'
+        : job.kind === 'review' && job.approved === false
+          ? 'attention'
+          : 'done';
+
+/** The task's run: where it stands, its pull requests, and a tab for each of its jobs. */
+function Run({
+  task,
+  cycle,
+  act,
+  showNext,
+}: {
+  readonly task: Task;
+  readonly cycle: Cycle;
+  readonly act: (action: () => Promise<unknown>) => Promise<void>;
+  readonly showNext: boolean;
+}) {
+  const [picked, setPicked] = useState<number | null>(null);
+  if (task.jobs.length === 0) {
+    return (
+      <div className="v2-tab-body">
+        {showNext && <NextStep task={task} cycle={cycle} act={act} />}
+        <div className="v2-empty small">
+          {task.stage === 'draft'
+            ? 'Not started. Its agent starts once the cycle runs and the tasks it depends on are published.'
+            : 'Nothing has run yet.'}
+        </div>
+      </div>
+    );
+  }
+  const last = task.jobs.length - 1;
+  const index = picked !== null && picked <= last ? picked : last;
+  const job = task.jobs[index]!;
+  // Numbers each kind of job, so a second agent run reads as such
+  const counts = new Map<string, number>();
+  const names = task.jobs.map((candidate) => {
+    const count = (counts.get(candidate.kind) ?? 0) + 1;
+    counts.set(candidate.kind, count);
+    return count > 1 ? `${jobLabels[candidate.kind]} ${count}` : jobLabels[candidate.kind];
+  });
+
+  return (
+    <div className="v2-tab-body">
+      {showNext && <NextStep task={task} cycle={cycle} act={act} />}
+
+      <section className="v2-run-section">
+        <h3>Pull requests</h3>
+        <ul className="v2-prs">
+          {task.repositories.map((repository) => (
+            <li key={repository.name}>
+              <span className="v2-repo">{shortName(repository.name)}</span>
+              {repository.pullRequestUrl ? (
+                <a href={repository.pullRequestUrl} target="_blank" rel="noreferrer">
+                  {repository.title ?? 'Pull request'} ↗
+                </a>
+              ) : repository.title ? (
+                <span>
+                  {repository.title} <span className="v2-muted">· submitted, not published</span>
+                </span>
+              ) : (
+                <span className="v2-muted">nothing submitted yet</span>
+              )}
+            </li>
           ))}
-        </section>
-      )}
-    </aside>
+        </ul>
+      </section>
+
+      <section className="v2-run-section">
+        <h3>Timeline</h3>
+        <div className="v2-subtabs" role="tablist">
+          {task.jobs.map((candidate, position) => (
+            <button
+              key={position}
+              role="tab"
+              className={position === index ? 'active' : ''}
+              onClick={() => setPicked(position === last ? null : position)}
+            >
+              <span className={`v2-dot ${jobMark(candidate)}`} />
+              {names[position]}
+            </button>
+          ))}
+        </div>
+        <JobView job={job} />
+      </section>
+    </div>
+  );
+}
+
+/** One job: how it went, what started it, what the agent said, and the tools it ran. */
+function JobView({ job }: { readonly job: Job }) {
+  const calls = job.messages.flatMap((message) => message.tool_calls ?? []);
+  const results = new Map(
+    job.messages
+      .filter((message) => message.role === 'tool')
+      .map((message) => [message.tool_call_id, message.content]),
+  );
+  const outcome =
+    job.state === 'done'
+      ? job.kind === 'review'
+        ? job.approved
+          ? 'Approved'
+          : 'Asked for changes'
+        : 'Done'
+      : job.state === 'running'
+        ? 'Running'
+        : job.state[0]!.toUpperCase() + job.state.slice(1);
+  return (
+    <div className="v2-job">
+      <div className="v2-job-summary">
+        <span className={`v2-card-status ${jobMark(job)}`}>
+          <span className={`v2-dot ${jobMark(job)}`} />
+          {outcome}
+        </span>
+        <span className="v2-muted">
+          {calls.length} tool call{calls.length === 1 ? '' : 's'}
+        </span>
+      </div>
+      <div className="v2-job-body">
+        {job.messages.map((message, index) => (
+          <MessageView key={index} message={message} results={results} />
+        ))}
+        {job.partial && <p className="v2-said streaming">{job.partial}</p>}
+        {job.step && <p className="v2-step">{job.step}…</p>}
+        {job.error && <p className="v2-error">{job.error}</p>}
+        {job.messages.length === 0 && !job.step && !job.partial && (
+          <p className="v2-muted">
+            {job.kind === 'publish'
+              ? 'Opens or updates a pull request in each repository.'
+              : 'Nothing yet.'}
+          </p>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -366,91 +596,6 @@ function NextStep({
   return null;
 }
 
-function DraftEditor({
-  task,
-  cycle,
-  repositories,
-  onSave,
-  onDelete,
-}: {
-  readonly task: Task;
-  readonly cycle: Cycle;
-  readonly repositories: readonly ListedRepository[];
-  readonly onSave: (fields: Fields) => Promise<void>;
-  readonly onDelete: () => void;
-}) {
-  const initial: Fields = {
-    title: task.title,
-    description: task.description,
-    repositories: task.repositories.map(({ name }) => name),
-    aiReview: task.aiReview,
-    humanReview: task.humanReview,
-    dependsOn: task.dependsOn.map(({ id }) => id),
-  };
-  const [fields, setFields] = useState(initial);
-  const dirty = JSON.stringify(fields) !== JSON.stringify(initial);
-  return (
-    <div className="v2-section">
-      <TaskFields
-        fields={fields}
-        onChange={setFields}
-        repositories={repositories}
-        cycle={cycle}
-        self={task.id}
-      />
-      <div className="v2-next-actions">
-        <button className="primary" disabled={!dirty} onClick={() => void onSave(fields)}>
-          Save
-        </button>
-        {dirty && <button onClick={() => setFields(initial)}>Discard changes</button>}
-        <span className="v2-spacer" />
-        <button className="danger" onClick={onDelete}>
-          Delete
-        </button>
-      </div>
-    </div>
-  );
-}
-
-const jobLabels = { work: 'Agent run', review: 'AI review', publish: 'Publishing' } as const;
-
-/** One job: a one-line summary, unfolding into what the agent said and the tools it ran. */
-function JobView({ job, open }: { readonly job: Job; readonly open: boolean }) {
-  const calls = job.messages.flatMap((message) => message.tool_calls ?? []);
-  const results = new Map(
-    job.messages
-      .filter((message) => message.role === 'tool')
-      .map((message) => [message.tool_call_id, message.content]),
-  );
-  const outcome =
-    job.state === 'done'
-      ? job.kind === 'review'
-        ? job.approved
-          ? 'approved'
-          : 'asked for changes'
-        : 'done'
-      : job.state;
-  return (
-    <details className={`v2-job ${job.state}`} open={open}>
-      <summary>
-        <span className="v2-job-kind">{jobLabels[job.kind]}</span>
-        <span className="v2-muted">
-          {calls.length > 0 && `${calls.length} tool call${calls.length === 1 ? '' : 's'} · `}
-          {outcome}
-        </span>
-      </summary>
-      <div className="v2-job-body">
-        {job.messages.map((message, index) => (
-          <MessageView key={index} message={message} results={results} />
-        ))}
-        {job.partial && <p className="v2-said streaming">{job.partial}</p>}
-        {job.step && <p className="v2-step">{job.step}…</p>}
-        {job.error && <p className="v2-error">{job.error}</p>}
-      </div>
-    </details>
-  );
-}
-
 function MessageView({
   message,
   results,
@@ -462,11 +607,11 @@ function MessageView({
     return null;
   }
   if (message.role === 'user') {
-    return <div className="v2-prompt">{message.content}</div>;
+    return <Markdown className="v2-prompt" text={message.content ?? ''} />;
   }
   return (
     <>
-      {message.content && <p className="v2-said">{message.content}</p>}
+      {message.content && <Markdown className="v2-said" text={message.content} />}
       {message.tool_calls?.map((call) => (
         <ToolView key={call.id} call={call} result={results.get(call.id)} />
       ))}

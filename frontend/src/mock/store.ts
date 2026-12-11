@@ -71,7 +71,7 @@ export type Result<T> = { ok: true; value: T } | { ok: false; status: number; er
 const ok = <T>(value: T): Result<T> => ({ ok: true, value });
 const fail = (status: number, error: string): Result<never> => ({ ok: false, status, error });
 
-const storageKey = 'codefarm-mock-v2';
+const storageKey = 'codefarm-mock-v3';
 
 /** How fast fake jobs play: a beat's tick, and how many characters the agent writes in one. */
 export const tickMs = 600;
@@ -408,7 +408,39 @@ function samples(): State {
     sampleTask(
       current,
       'Redesign the settings page',
-      'Rebuild the settings page with the new spacing tokens: group the sections, and save each on its own.',
+      [
+        'Rebuild the settings page with the new spacing tokens.',
+        '',
+        '## Why',
+        '',
+        'The settings page grew one field at a time and reads as a single long form. People miss the notification settings entirely, and saving the whole page at once means one invalid field blocks every other change.',
+        '',
+        '## What to do',
+        '',
+        '1. Group the fields into sections: **Profile**, **Notifications**, **Security** and **Billing**, each a card with its own heading.',
+        '2. Give each section its own *Save* button, enabled only once something in it changed.',
+        '3. Use the spacing tokens from `@acme/design-system` (`space.4` between fields, `space.8` between sections) instead of the hard-coded pixel values.',
+        '4. Keep the URL anchors (`/settings#billing`) working: the billing emails link to them.',
+        '',
+        '## Out of scope',
+        '',
+        '- The avatar upload: it stays as it is.',
+        '- Any change to the settings API.',
+        '',
+        '## Done when',
+        '',
+        '- [ ] Each section saves on its own, and a failing one shows its error inline',
+        '- [ ] No hard-coded spacing is left in `src/settings/`',
+        '- [ ] The existing settings tests pass, and there is one per section for saving',
+        '',
+        '```ts',
+        "import { space } from '@acme/design-system';",
+        '',
+        'const Section = styled.section`',
+        '  padding: ${space[8]};',
+        '`;',
+        '```',
+      ].join('\n'),
       ['acme/web', 'acme/design-system'],
       { aiReview: true, dependsOn: [tokens] },
     ),
@@ -418,7 +450,25 @@ function samples(): State {
     sampleTask(
       current,
       'Export invoices as CSV',
-      'Add a CSV export of invoices, with the date range picked in the UI, served by the API.',
+      [
+        'Add a CSV export of invoices.',
+        '',
+        '## API (`acme/api`)',
+        '',
+        '- `GET /invoices/export?from=YYYY-MM-DD&to=YYYY-MM-DD` answers `text/csv`, streamed, with a header row.',
+        '- Columns: `number`, `issued_at`, `customer`, `net`, `vat`, `gross`, `currency`, `status`.',
+        '- At most 366 days per export; answer `400` with a message past that.',
+        '',
+        '## UI (`acme/web`)',
+        '',
+        '- An **Export** button on the invoices page opens a date range picker, defaulting to the last full month.',
+        '- The download starts right away; show a toast if the API refuses the range.',
+        '',
+        '| Field | Format |',
+        '| --- | --- |',
+        '| `issued_at` | ISO 8601, UTC |',
+        '| amounts | decimal with a dot, no thousands separator |',
+      ].join('\n'),
       ['acme/api', 'acme/web'],
       { aiReview: true },
     ),
@@ -464,7 +514,15 @@ function samples(): State {
     sampleTask(
       current,
       'Let people sign in with passkeys',
-      'Add passkeys as a way to sign in, next to passwords.',
+      [
+        'Add passkeys as a way to sign in, next to passwords.',
+        '',
+        'Use WebAuthn through `@simplewebauthn/server` in the API and `@simplewebauthn/browser` in the web app.',
+        '',
+        '- Registering a passkey lives under **Settings → Security**.',
+        '- The sign-in page offers *Sign in with a passkey* above the password form, with conditional UI where the browser supports it.',
+        '- Keep passwords working; nobody is forced onto passkeys.',
+      ].join('\n'),
       ['acme/api', 'acme/web'],
       { aiReview: true },
     ),
