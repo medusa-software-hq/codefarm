@@ -76,44 +76,49 @@ class ApiKeyStore(private val dataSource: DataSource) {
   }
 
   /** Makes a key called [name] that acts as [owner], unless they have [maxApiKeys] already. */
-  fun create(owner: ApiKeyOwner, name: String): ApiKeyResult = dataSource.transaction { connection ->
-    // One person's keys are made one at a time, so two at once can't both pass the limit
-    connection.query("SELECT pg_advisory_xact_lock(hashtext(?))", "api-keys:${owner.subject}") {}
-    val count =
-        connection.query("SELECT count(*) FROM api_keys WHERE owner = ?", owner.subject) {
-              it.getInt(1)
-            }
-            .single()
-    if (count >= maxApiKeys) {
-      return@transaction ApiKeyResult.Refused(
-          "You have $maxApiKeys keys already. Revoke one first."
-      )
-    }
+  fun create(owner: ApiKeyOwner, name: String): ApiKeyResult =
+      dataSource.transaction { connection ->
+        // One person's keys are made one at a time, so two at once can't both pass the limit
+        connection.query(
+            "SELECT pg_advisory_xact_lock(hashtext(?))",
+            "api-keys:${owner.subject}",
+        ) {}
+        val count =
+            connection
+                .query("SELECT count(*) FROM api_keys WHERE owner = ?", owner.subject) {
+                  it.getInt(1)
+                }
+                .single()
+        if (count >= maxApiKeys) {
+          return@transaction ApiKeyResult.Refused(
+              "You have $maxApiKeys keys already. Revoke one first."
+          )
+        }
 
-    val bytes = ByteArray(keyBytes).also(random::nextBytes)
-    val key = apiKeyPrefix + Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
-    val prefix = key.take(apiKeyPrefix.length + shownCharacters)
-    val id = UUID.randomUUID()
-    val createdAt =
-        connection
-            .query(
-                """
+        val bytes = ByteArray(keyBytes).also(random::nextBytes)
+        val key = apiKeyPrefix + Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+        val prefix = key.take(apiKeyPrefix.length + shownCharacters)
+        val id = UUID.randomUUID()
+        val createdAt =
+            connection
+                .query(
+                    """
                 INSERT INTO api_keys (id, owner, owner_email, name, hash, prefix)
                 VALUES (?, ?, ?, ?, ?, ?) RETURNING created_at
                 """,
-                id,
-                owner.subject,
-                owner.email,
-                name,
-                hashOf(key),
-                prefix,
-            ) {
-              it.getTimestamp(1).toInstant()
-            }
-            .single()
+                    id,
+                    owner.subject,
+                    owner.email,
+                    name,
+                    hashOf(key),
+                    prefix,
+                ) {
+                  it.getTimestamp(1).toInstant()
+                }
+                .single()
 
-    ApiKeyResult.Made(NewApiKey(id, key, ApiKeyView(id, name, prefix, createdAt, null)))
-  }
+        ApiKeyResult.Made(NewApiKey(id, key, ApiKeyView(id, name, prefix, createdAt, null)))
+      }
 
   /** Revokes [owner]'s key [id], giving whether there was one. */
   fun revoke(owner: String, id: UUID): Boolean = dataSource.transaction { connection ->

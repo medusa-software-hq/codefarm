@@ -20,11 +20,10 @@ interface StackHandle : AutoCloseable {
 data object StackStarter {
   /**
    * Starts the worker, then the service on [servicePort] (0 for any free one), and on [apiPort] for
-   * programs with API keys if it's given, both on the database
-   * at [databaseUrl], as the cluster runs them: two of them, the service waking the worker over
-   * HTTP, at the port the worker took. Nobody signs in, so the service names one fixed caller.
-   * Tasks' sandboxes are [LocalSandboxes], which dial the worker over HTTP, as pods do, and their
-   * repositories are at [codeHost].
+   * programs with API keys if it's given, both on the database at [databaseUrl], as the cluster
+   * runs them: two of them, the service waking the worker over HTTP, at the port the worker took.
+   * Nobody signs in, so the service names one fixed caller. Tasks' sandboxes are [LocalSandboxes],
+   * which dial the worker over HTTP, as pods do, and their repositories are at [codeHost].
    */
   fun start(
       databaseUrl: String,

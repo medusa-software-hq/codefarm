@@ -15,9 +15,9 @@ private const val apiPort = 8082
 
 /**
  * The service in the cluster, behind the Gateway: IAP names its callers at [port], and their API
- * keys name programs' at [apiPort], which IAP isn't on for. The database's URL
- * is a file mounted from Secret Manager (never printed: it holds the password), and the worker is
- * reached at its Service.
+ * keys name programs' at [apiPort], which IAP isn't on for. The database's URL is a file mounted
+ * from Secret Manager (never printed: it holds the password), and the worker is reached at its
+ * Service.
  */
 fun main() {
   val databaseUrl = requiredFileFromEnv("CODEFARM_DATABASE_URL_FILE")

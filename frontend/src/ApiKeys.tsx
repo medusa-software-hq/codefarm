@@ -53,8 +53,8 @@ export function ApiKeys({ onFailure }: { readonly onFailure: (message: string) =
       <h1>API keys</h1>
       <p className="muted hint">
         Programs call the API at <code>{baseUrl}</code>, sending a key as{' '}
-        <code>Authorization: Bearer cf_…</code>. A key acts as you, so keep it secret, and revoke
-        it once it’s not needed.
+        <code>Authorization: Bearer cf_…</code>. A key acts as you, so keep it secret, and revoke it
+        once it’s not needed.
       </p>
       {made !== null && (
         <div className="new-api-key" role="status">

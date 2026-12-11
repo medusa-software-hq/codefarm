@@ -84,7 +84,9 @@ class ApiKeysTest {
 
     service.client
         .toBlocking()
-        .exchange<Any, Any>(HttpRequest.DELETE<Any>("/impl/api/api-keys/${made.id}").signedIn("carol"))
+        .exchange<Any, Any>(
+            HttpRequest.DELETE<Any>("/impl/api/api-keys/${made.id}").signedIn("carol")
+        )
 
     assertEquals(HttpStatus.UNAUTHORIZED, refusal { callWithKey(made.key) })
     assertFalse(keysOf("carol").any { it.id == made.id })
@@ -164,8 +166,7 @@ class ApiKeysTest {
 
   @Test
   fun `a key needs a name`() {
-    val error =
-        assertFailsWith<HttpClientResponseException> { makeKey("heidi", name = "  ") }
+    val error = assertFailsWith<HttpClientResponseException> { makeKey("heidi", name = "  ") }
 
     assertEquals(HttpStatus.BAD_REQUEST, error.status)
     assertNotNull(error.response.getBody(String::class.java).orElse(null)).let {
