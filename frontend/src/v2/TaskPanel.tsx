@@ -17,6 +17,7 @@ import { Markdown } from './Markdown.tsx';
 import { lastWords, shortName, statusOf, taskStatus, verdictOf } from './model.ts';
 import { TaskDialog } from './NewTask.tsx';
 import { Skeleton, SkeletonLines } from './Skeleton.tsx';
+import { Tip } from './Tip.tsx';
 
 type Tab = 'definition' | 'run';
 type SectionId = 'work' | 'ai' | 'you' | 'publish';
@@ -329,7 +330,10 @@ export function TaskPanel({
         >
           Definition
           {!editable && (
-            <span className="v2-lock" title="Frozen">
+            <span
+              className="v2-lock"
+              title={task.stage === 'draft' || task.stage === 'waiting' ? 'Locked' : 'Frozen'}
+            >
               🔒
             </span>
           )}
@@ -726,6 +730,7 @@ function YourReview({
 }) {
   const [index, setIndex] = useRound(rounds.length);
   const [reply, setReply] = useState('');
+  const [preview, setPreview] = useState(false);
   const round = rounds[index];
   if (round === undefined) {
     return (
@@ -749,7 +754,9 @@ function YourReview({
     void act(async () => {
       await sendFeedback(task.id, reply, kind);
       setReply('');
+      setPreview(false);
     });
+  const next = (round.revision ?? 0) + 1;
 
   return (
     <>
@@ -790,6 +797,14 @@ function YourReview({
         </div>
       )}
 
+      {round.approved?.comment && (
+        <div className="v2-chat">
+          <div className="v2-bubble you">
+            <div className="v2-bubble-who">You commented · {time(round.approved.startedAt)}</div>
+            <Markdown text={round.approved.comment} />
+          </div>
+        </div>
+      )}
       {round.approved !== undefined && (
         <div className="v2-chat-divider done">
           ✓ You approved revision {round.revision} · {time(round.approved.startedAt)}
@@ -797,40 +812,76 @@ function YourReview({
       )}
 
       {open && !answering && (
-        <div className="v2-composer attention">
-          <div className="v2-composer-hint">
-            Your turn: ask a question, request changes, or approve revision {round.revision}
+        <div className="v2-composer v2-gh">
+          <div className="v2-gh-tabs" role="tablist">
+            <button className={preview ? '' : 'active'} onClick={() => setPreview(false)}>
+              Write
+            </button>
+            <button className={preview ? 'active' : ''} onClick={() => setPreview(true)}>
+              Preview
+            </button>
           </div>
-          <textarea
-            rows={4}
-            placeholder="Write a question or the changes you want… (Markdown)"
-            value={reply}
-            onChange={(event) => setReply(event.target.value)}
-          />
-          <div className="v2-composer-actions">
-            <button
-              disabled={!reply.trim()}
-              onClick={() => send('question')}
-              title="The agent answers without changing anything; the round stays open"
-            >
-              ? Ask
-            </button>
-            <button
-              disabled={!reply.trim()}
-              onClick={() => send('changes')}
-              title="Closes this round: the agent makes a new revision"
-            >
-              ✎ Request changes
-            </button>
+          <div className="v2-gh-body">
+            {preview ? (
+              <div className="v2-gh-preview">
+                {reply.trim() ? (
+                  <Markdown text={reply} />
+                ) : (
+                  <span className="v2-muted">Nothing to preview</span>
+                )}
+              </div>
+            ) : (
+              <textarea
+                rows={5}
+                placeholder="Leave a comment"
+                value={reply}
+                onChange={(event) => setReply(event.target.value)}
+              />
+            )}
+          </div>
+          <div className="v2-gh-foot">
+            <span className="v2-muted">Markdown</span>
             <span className="v2-spacer" />
-            <button className="primary" onClick={() => void act(() => approve(task.id))}>
-              ✓ Approve and publish
-            </button>
-          </div>
-          <div className="v2-composer-note">
-            A question keeps this round open and changes nothing. A change request closes it: the
-            agent makes revision {(round.revision ?? 0) + 1}
-            {task.aiReview ? ', which the AI reviews before it comes back to you' : ''}.
+            <Tip
+              align="end"
+              up
+              title="Ask"
+              text="The agent answers without changing anything. The round stays open."
+            >
+              <button disabled={!reply.trim()} onClick={() => send('question')}>
+                ? Ask
+              </button>
+            </Tip>
+            <Tip
+              align="end"
+              up
+              title="Request changes"
+              text={`Closes this round: the agent makes revision ${next}${
+                task.aiReview ? ', which the AI reviews before it comes back to you' : ''
+              }.`}
+            >
+              <button disabled={!reply.trim()} onClick={() => send('changes')}>
+                ✎ Request changes
+              </button>
+            </Tip>
+            <Tip
+              align="end"
+              up
+              title="Approve and publish"
+              text={`Publishes revision ${round.revision}. A comment is kept with your approval, but the agent won’t respond to it.`}
+            >
+              <button
+                className="primary"
+                onClick={() =>
+                  void act(async () => {
+                    await approve(task.id, reply);
+                    setReply('');
+                  })
+                }
+              >
+                ✓ Approve and publish
+              </button>
+            </Tip>
           </div>
         </div>
       )}
@@ -1085,10 +1136,10 @@ function frozenReason(task: Task, cycle: Cycle): string {
     return 'This cycle is over.';
   }
   if (task.stage === 'draft') {
-    return 'Stop the cycle to edit tasks that haven\u2019t started.';
+    return 'Locked while the cycle runs. Stop the cycle to edit tasks that haven\u2019t started.';
   }
   if (task.stage === 'waiting') {
-    return 'Frozen while the cycle runs. Stop the cycle to change it before it starts.';
+    return 'Locked while the cycle runs. Stop the cycle to change it before it starts.';
   }
   return 'Frozen: the agent started from this definition. To change course, give it feedback.';
 }

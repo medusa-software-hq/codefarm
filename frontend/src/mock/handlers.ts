@@ -50,8 +50,14 @@ export const handlers = [
     return answer(store.sendFeedback(param(params['id']), body.content, body.kind), 202);
   }),
   http.post('/api/tasks/:id/retry', ({ params }) => answer(store.retry(param(params['id'])), 202)),
-  http.post('/api/tasks/:id/approve', ({ params }) =>
-    answer(store.approve(param(params['id'])), 202),
+  http.post('/api/tasks/:id/approve', async ({ params, request }) =>
+    answer(
+      store.approve(
+        param(params['id']),
+        ((await request.json().catch(() => ({}))) as { comment?: string }).comment,
+      ),
+      202,
+    ),
   ),
   http.post('/api/tasks/:id/cancel', ({ params }) => answer(store.cancel(param(params['id'])))),
 

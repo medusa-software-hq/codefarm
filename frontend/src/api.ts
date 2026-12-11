@@ -103,6 +103,8 @@ export type Job = {
   /** The revision it looked at, for a review or a question; the one it made, for the agent's work. Proposed. */
   readonly revision?: number | null;
   readonly produced?: number | null;
+  /** The person's comment on approving, kept for the record; nothing acts on it. Proposed. */
+  readonly comment?: string | null;
 };
 
 export type Checks = 'running' | 'passed' | 'failed';
@@ -272,7 +274,9 @@ export const sendFeedback = (
 export const retry = (id: string) => call<void>('POST', `/tasks/${id}/retry`);
 
 /** Approves the work submitted on a task waiting for the person's review, to publish it. */
-export const approve = (id: string) => call<void>('POST', `/tasks/${id}/approve`);
+/** Approves the work; a comment is kept with the approval, for the record, but nothing acts on it. Proposed. */
+export const approve = (id: string, comment?: string) =>
+  call<void>('POST', `/tasks/${id}/approve`, comment ? { comment } : undefined);
 
 /** Stops the task's job. */
 export const cancel = (id: string) => call<void>('POST', `/tasks/${id}/cancel`);

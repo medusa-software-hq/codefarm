@@ -37,6 +37,7 @@ type MockJob = {
   step: string | null;
   error: string | null;
   approved: boolean | null;
+  comment?: string;
   messages: Message[];
   /** What's left to play, and how far into its first beat it is. */
   script: Beat[];
@@ -747,6 +748,7 @@ const jobOf = (job: MockJob): Job => ({
   endedAt: job.endedAt,
   revision: job.revision,
   produced: job.produced,
+  ...(job.comment !== undefined ? { comment: job.comment } : {}),
 });
 
 const summaryOf = (cycle: MockCycle): CycleSummary => ({
@@ -1115,7 +1117,7 @@ export function retry(taskId: string): Result<void> {
   return saved(undefined);
 }
 
-export function approve(taskId: string): Result<void> {
+export function approve(taskId: string, comment?: string): Result<void> {
   const task = idleTask(taskId);
   if (!task.ok) {
     return task;
@@ -1124,6 +1126,9 @@ export function approve(taskId: string): Result<void> {
     return fail(409, 'The task isn’t waiting for your review');
   }
   startPublish(task.value, 'approved');
+  if (comment?.trim()) {
+    latest(task.value)!.comment = comment.trim();
+  }
   return saved(undefined);
 }
 
