@@ -27,18 +27,21 @@ export function Tip({
   children,
   up = false,
   align = 'start',
+  disabled = false,
 }: {
   readonly title?: ReactNode;
   readonly text: ReactNode;
   readonly children: ReactNode;
   readonly up?: boolean;
   readonly align?: 'start' | 'center' | 'end';
+  /** Shows no tip, e.g. when there's nothing to explain. */
+  readonly disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const arrowRef = useRef<SVGSVGElement>(null);
   const side = up ? 'top' : 'bottom';
   const { refs, floatingStyles, context } = useFloating({
-    open,
+    open: open && !disabled,
     onOpenChange: setOpen,
     placement: align === 'center' ? side : `${side}-${align}`,
     whileElementsMounted: autoUpdate,

@@ -88,7 +88,7 @@ export type Result<T> = { ok: true; value: T } | { ok: false; status: number; er
 const ok = <T>(value: T): Result<T> => ({ ok: true, value });
 const fail = (status: number, error: string): Result<never> => ({ ok: false, status, error });
 
-const storageKey = 'codefarm-mock-v6';
+const storageKey = 'codefarm-mock-v7';
 
 /** How fast fake jobs play: a beat's tick, and how many characters the agent writes in one. */
 export const tickMs = 600;
@@ -366,7 +366,13 @@ function onDone(state: State, task: MockTask, job: MockJob) {
         repository.description = `${task.title}.\n\nThe tests cover the new case.`;
       }
       job.produced = snapshot(task);
-      afterReviews(task, false);
+      // AI review is a phase before yours: once you have reviewed, the work comes back to you
+      afterReviews(
+        task,
+        task.jobs.some(
+          (candidate) => candidate.kind === 'work' && candidate.trigger === 'human_review',
+        ),
+      );
       break;
     case 'review':
       if (job.approved === false) {
@@ -1146,7 +1152,16 @@ export function cancel(taskId: string): Result<void> {
   return saved(undefined);
 }
 
-export const getRepositories = () => ok(state.repositories.map((name) => ({ name })));
+const repositoryInUse = (name: string) =>
+  Object.values(state.tasks).some(
+    (task) =>
+      task.stage !== 'published' &&
+      cycleOf(state, task).state !== 'past' &&
+      task.repositories.some((repository) => repository.name === name),
+  );
+
+export const getRepositories = () =>
+  ok(state.repositories.map((name) => ({ name, inUse: repositoryInUse(name) })));
 
 const repositoryName = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?\/[A-Za-z0-9._-]{1,100}$/;
 
@@ -1166,13 +1181,7 @@ export function removeRepository(name: string): Result<void> {
   if (!state.repositories.includes(name)) {
     return fail(404, "There's no such repository listed");
   }
-  const inUse = Object.values(state.tasks).some(
-    (task) =>
-      task.stage !== 'published' &&
-      cycleOf(state, task).state !== 'past' &&
-      task.repositories.some((repository) => repository.name === name),
-  );
-  if (inUse) {
+  if (repositoryInUse(name)) {
     return fail(409, 'A task that wasn’t published works on it');
   }
   state.repositories = state.repositories.filter((listed) => listed !== name);

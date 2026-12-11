@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { type ReactNode, createContext, useContext, useEffect, useState } from 'react';
 import {
   type Cycle,
   type Job,
@@ -297,105 +297,107 @@ export function TaskPanel({
   const at = currentSection(task, timeline);
 
   return (
-    <aside className="v2-panel">
-      <header className="v2-panel-header">
-        <div className="v2-panel-heading">
-          <div className={`v2-card-status ${status.tone}`}>
-            <span className={`v2-dot ${status.tone}`} />
-            {status.label}
-            {status.ask !== undefined && (shown !== 'run' || section !== null) && (
-              <button
-                className="v2-go"
-                onClick={() => {
-                  setTab('run');
-                  setSection(null);
-                }}
+    <Locked.Provider value={lockReason(cycle)}>
+      <aside className="v2-panel">
+        <header className="v2-panel-header">
+          <div className="v2-panel-heading">
+            <div className={`v2-card-status ${status.tone}`}>
+              <span className={`v2-dot ${status.tone}`} />
+              {status.label}
+              {status.ask !== undefined && (shown !== 'run' || section !== null) && (
+                <button
+                  className="v2-go"
+                  onClick={() => {
+                    setTab('run');
+                    setSection(null);
+                  }}
+                >
+                  Go there →
+                </button>
+              )}
+            </div>
+            <h2>{task.title}</h2>
+          </div>
+          <button className="v2-icon-button" onClick={onClose} title="Close (Esc)">
+            ×
+          </button>
+        </header>
+
+        <div className="v2-tabs" role="tablist">
+          <button
+            role="tab"
+            className={shown === 'definition' ? 'active' : ''}
+            onClick={() => setTab('definition')}
+          >
+            Definition
+            {!editable && (
+              <span
+                className="v2-lock"
+                title={task.stage === 'draft' || task.stage === 'waiting' ? 'Locked' : 'Frozen'}
               >
-                Go there →
-              </button>
+                🔒
+              </span>
             )}
-          </div>
-          <h2>{task.title}</h2>
+          </button>
+          <button
+            role="tab"
+            className={shown === 'run' ? 'active' : ''}
+            onClick={() => setTab('run')}
+          >
+            Run
+          </button>
         </div>
-        <button className="v2-icon-button" onClick={onClose} title="Close (Esc)">
-          ×
-        </button>
-      </header>
 
-      <div className="v2-tabs" role="tablist">
-        <button
-          role="tab"
-          className={shown === 'definition' ? 'active' : ''}
-          onClick={() => setTab('definition')}
-        >
-          Definition
-          {!editable && (
-            <span
-              className="v2-lock"
-              title={task.stage === 'draft' || task.stage === 'waiting' ? 'Locked' : 'Frozen'}
-            >
-              🔒
-            </span>
-          )}
-        </button>
-        <button
-          role="tab"
-          className={shown === 'run' ? 'active' : ''}
-          onClick={() => setTab('run')}
-        >
-          Run
-        </button>
-      </div>
-
-      {shown === 'definition' ? (
-        <Definition
-          task={task}
-          cycle={cycle}
-          editable={editable}
-          onEdit={() => setEditing(true)}
-          onOpen={onOpen}
-        />
-      ) : task.jobs.length === 0 && task.stage !== 'human_review' ? (
-        <div className="v2-tab-body">
-          <div className="v2-empty small">
-            {task.stage === 'waiting'
-              ? `Starts once ${task.dependsOn
-                  .filter((link) => link.stage !== 'published')
-                  .map((link) => `“${link.title}”`)
-                  .join(' and ')} ${task.dependsOn.length === 1 ? 'is' : 'are'} published.`
-              : 'Not started. Its agent starts once the cycle runs and the tasks it depends on are published.'}
+        {shown === 'definition' ? (
+          <Definition
+            task={task}
+            cycle={cycle}
+            editable={editable}
+            onEdit={() => setEditing(true)}
+            onOpen={onOpen}
+          />
+        ) : task.jobs.length === 0 && task.stage !== 'human_review' ? (
+          <div className="v2-tab-body">
+            <div className="v2-empty small">
+              {task.stage === 'waiting'
+                ? `Starts once ${task.dependsOn
+                    .filter((link) => link.stage !== 'published')
+                    .map((link) => `“${link.title}”`)
+                    .join(' and ')} ${task.dependsOn.length === 1 ? 'is' : 'are'} published.`
+                : 'Not started. Its agent starts once the cycle runs and the tasks it depends on are published.'}
+            </div>
           </div>
-        </div>
-      ) : (
-        <Run
-          task={task}
-          timeline={timeline}
-          section={section ?? at}
-          onSection={(next) => setSection(next === at ? null : next)}
-          act={act}
-        />
-      )}
+        ) : (
+          <Run
+            task={task}
+            timeline={timeline}
+            section={section ?? at}
+            onSection={(next) => setSection(next === at ? null : next)}
+            act={act}
+          />
+        )}
 
-      {editing && (
-        <TaskDialog
-          cycle={cycle}
-          task={task}
-          repositories={repositories}
-          onClose={() => setEditing(false)}
-          onSaved={async () => {
-            setEditing(false);
-            await reload();
-            await onChanged();
-          }}
-          onDeleted={async () => {
-            setEditing(false);
-            await onChanged();
-            onClose();
-          }}
-          onError={onError}
-        />
-      )}
-    </aside>
+        {editing && (
+          <TaskDialog
+            cycle={cycle}
+            task={task}
+            repositories={repositories}
+            onClose={() => setEditing(false)}
+            onSaved={async () => {
+              setEditing(false);
+              await reload();
+              await onChanged();
+            }}
+            onDeleted={async () => {
+              setEditing(false);
+              await onChanged();
+              onClose();
+            }}
+            onError={onError}
+          />
+        )}
+      </aside>
+    </Locked.Provider>
   );
 }
 
@@ -571,9 +573,9 @@ function WorkLog({
               <div className="v2-chat-error">
                 <span>{job.error}</span>
                 {act !== undefined && job === latest && (
-                  <button className="primary" onClick={() => void act(() => retry(task.id))}>
+                  <Action className="primary" onClick={() => void act(() => retry(task.id))}>
                     ↻ Try again
-                  </button>
+                  </Action>
                 )}
               </div>
             )}
@@ -585,14 +587,14 @@ function WorkLog({
         <div className="v2-chat-live">
           <span className="v2-dot running" />
           <span className="v2-live">{liveLine(task)}</span>
-          <button onClick={() => void act(() => cancel(task.id))}>■ Stop</button>
+          <Action onClick={() => void act(() => cancel(task.id))}>■ Stop</Action>
         </div>
       )}
       {act !== undefined && isLatest && last.state === 'cancelled' && (
         <div className="v2-chat-live">
-          <button className="primary" onClick={() => void act(() => retry(task.id))}>
+          <Action className="primary" onClick={() => void act(() => retry(task.id))}>
             ↻ Carry on
-          </button>
+          </Action>
         </div>
       )}
     </div>
@@ -684,9 +686,9 @@ function AiReview({
             {review.messages.flatMap((message) => message.tool_calls ?? []).length} steps)
           </button>
           {review.state === 'failed' && review === latest && (
-            <button className="primary" onClick={() => void act(() => retry(task.id))}>
+            <Action className="primary" onClick={() => void act(() => retry(task.id))}>
               ↻ Review again
-            </button>
+            </Action>
           )}
         </footer>
       </article>
@@ -731,6 +733,7 @@ function YourReview({
   const [index, setIndex] = useRound(rounds.length);
   const [reply, setReply] = useState('');
   const [preview, setPreview] = useState(false);
+  const locked = useContext(Locked);
   const round = rounds[index];
   if (round === undefined) {
     return (
@@ -846,9 +849,9 @@ function YourReview({
               align="end"
               up
               title="Ask"
-              text="The agent answers without changing anything. The round stays open."
+              text={locked ?? 'The agent answers without changing anything. The round stays open.'}
             >
-              <button disabled={!reply.trim()} onClick={() => send('question')}>
+              <button disabled={locked !== null || !reply.trim()} onClick={() => send('question')}>
                 ? Ask
               </button>
             </Tip>
@@ -856,11 +859,12 @@ function YourReview({
               align="end"
               up
               title="Request changes"
-              text={`Closes this round: the agent makes revision ${next}${
-                task.aiReview ? ', which the AI reviews before it comes back to you' : ''
-              }.`}
+              text={
+                locked ??
+                `Closes this round: the agent makes revision ${next}, which comes straight back to you.`
+              }
             >
-              <button disabled={!reply.trim()} onClick={() => send('changes')}>
+              <button disabled={locked !== null || !reply.trim()} onClick={() => send('changes')}>
                 ✎ Request changes
               </button>
             </Tip>
@@ -868,10 +872,14 @@ function YourReview({
               align="end"
               up
               title="Approve and publish"
-              text={`Publishes revision ${round.revision}. A comment is kept with your approval, but the agent won’t respond to it.`}
+              text={
+                locked ??
+                `Publishes revision ${round.revision}. A comment is kept with your approval, but the agent won’t respond to it.`
+              }
             >
               <button
                 className="primary"
+                disabled={locked !== null}
                 onClick={() =>
                   void act(async () => {
                     await approve(task.id, reply);
@@ -945,9 +953,9 @@ function Publish({
         </header>
         <p className="v2-error">{job.error}</p>
         <footer>
-          <button className="primary" onClick={() => void act(() => retry(task.id))}>
+          <Action className="primary" onClick={() => void act(() => retry(task.id))}>
             ↻ Try again
-          </button>
+          </Action>
         </footer>
       </article>
     );
@@ -1268,5 +1276,46 @@ function ToolView({
       </summary>
       {result !== undefined && <pre>{result}</pre>}
     </details>
+  );
+}
+
+/** Why the task's actions can't be taken now, e.g. while its cycle is stopped; null when they can. */
+const Locked = createContext<string | null>(null);
+
+function lockReason(cycle: Cycle): string | null {
+  switch (cycle.state) {
+    case 'running':
+      return null;
+    case 'past':
+      return 'This cycle is over.';
+    default:
+      return 'The cycle is stopped. Run it to carry on.';
+  }
+}
+
+/** A button for one of the task's actions: disabled, saying why, while they can't be taken. */
+function Action({
+  className,
+  onClick,
+  children,
+}: {
+  readonly className?: string;
+  readonly onClick: () => void;
+  readonly children: ReactNode;
+}) {
+  const locked = useContext(Locked);
+  if (locked === null) {
+    return (
+      <button className={className} onClick={onClick}>
+        {children}
+      </button>
+    );
+  }
+  return (
+    <Tip text={locked} up align="end">
+      <button className={className} disabled>
+        {children}
+      </button>
+    </Tip>
   );
 }

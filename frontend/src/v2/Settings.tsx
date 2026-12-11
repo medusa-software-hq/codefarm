@@ -9,6 +9,7 @@ import {
   removeRepository,
   revokeApiKey,
 } from '../api.ts';
+import { Tip } from './Tip.tsx';
 
 export function RepositoriesPage({ onError }: { readonly onError: (error: unknown) => void }) {
   const [list, setList] = useState<readonly ListedRepository[]>([]);
@@ -16,6 +17,15 @@ export function RepositoriesPage({ onError }: { readonly onError: (error: unknow
   const reload = () => void getRepositories().then(setList, onError);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(reload, []);
+  const trimmed = name.trim();
+  const problem =
+    trimmed === ''
+      ? 'Name the repository'
+      : !/^[\w.-]+\/[\w.-]+$/.test(trimmed)
+        ? 'Name it as owner/name'
+        : list.some((repository) => repository.name === trimmed)
+          ? 'It’s listed already'
+          : null;
   const add = async () => {
     try {
       await addRepository(name);
@@ -44,17 +54,30 @@ export function RepositoriesPage({ onError }: { readonly onError: (error: unknow
           value={name}
           onChange={(event) => setName(event.target.value)}
         />
-        <button className="primary" disabled={!name.trim()}>
+        <button className="primary" disabled={problem !== null}>
           Add
         </button>
+        {name.trim() !== '' && problem !== null && (
+          <span className="v2-muted v2-inline-hint">{problem}</span>
+        )}
       </form>
       <ul className="v2-settings-list">
         {list.map((repository) => (
           <li key={repository.name}>
             <span>{repository.name}</span>
-            <button onClick={() => void removeRepository(repository.name).then(reload, onError)}>
-              Remove
-            </button>
+            <Tip
+              text="An unpublished task works on it. Remove it once that task is published."
+              up
+              align="end"
+              disabled={repository.inUse !== true}
+            >
+              <button
+                disabled={repository.inUse === true}
+                onClick={() => void removeRepository(repository.name).then(reload, onError)}
+              >
+                Remove
+              </button>
+            </Tip>
           </li>
         ))}
       </ul>

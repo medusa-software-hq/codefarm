@@ -2,6 +2,7 @@ import { type Cycle, type Task, approve, retry } from '../api.ts';
 import { liveLine, useTasks } from './CycleView.tsx';
 import { type Ask, lastWords, shortName, taskStatus, verdictOf } from './model.ts';
 import { Skeleton, SkeletonLines } from './Skeleton.tsx';
+import { Tip } from './Tip.tsx';
 
 const groups: readonly { readonly ask: Ask; readonly label: string }[] = [
   { ask: 'review', label: 'Ready for your review' },
@@ -89,6 +90,9 @@ export function Inbox({
                   key={task.id}
                   task={task}
                   ask={ask}
+                  locked={
+                    current.state === 'running' ? null : 'The cycle is stopped. Run it to carry on.'
+                  }
                   onOpen={() => onOpen(task.id)}
                   onChanged={onChanged}
                   onError={onError}
@@ -121,12 +125,15 @@ export function Inbox({
 function InboxItem({
   task,
   ask,
+  locked,
   onOpen,
   onChanged,
   onError,
 }: {
   readonly task: Task;
   readonly ask: Ask;
+  /** Why its action can't be taken now, e.g. while the cycle is stopped. */
+  readonly locked: string | null;
   readonly onOpen: () => void;
   readonly onChanged: () => Promise<void>;
   readonly onError: (error: unknown) => void;
@@ -169,15 +176,16 @@ function InboxItem({
       )}
 
       <div className="v2-next-actions">
-        {ask === 'review' && (
-          <button className="primary" onClick={() => void act(() => approve(task.id))}>
-            ✓ Approve and publish
-          </button>
-        )}
-        {(ask === 'failed' || ask === 'stopped') && (
-          <button className="primary" onClick={() => void act(() => retry(task.id))}>
-            ↻ Try again
-          </button>
+        {(ask === 'review' || ask === 'failed' || ask === 'stopped') && (
+          <Tip text={locked ?? ''} up disabled={locked === null}>
+            <button
+              className="primary"
+              disabled={locked !== null}
+              onClick={() => void act(() => (ask === 'review' ? approve(task.id) : retry(task.id)))}
+            >
+              {ask === 'review' ? '✓ Approve and publish' : '↻ Try again'}
+            </button>
+          </Tip>
         )}
         <button onClick={onOpen}>Open</button>
       </div>

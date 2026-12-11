@@ -282,7 +282,14 @@ export const approve = (id: string, comment?: string) =>
 export const cancel = (id: string) => call<void>('POST', `/tasks/${id}/cancel`);
 
 /** A repository Codefarm's tasks may work on, as `owner/name` on GitHub. */
-export type ListedRepository = { readonly name: string };
+export type ListedRepository = {
+  readonly name: string;
+  /** Whether an unpublished task works on it, so it can't be removed now. Proposed. */
+  readonly inUse?: boolean;
+};
+
+/** How many repositories one task may work on. Proposed: the service's limit, shown up front. */
+export const maxTaskRepositories = 5;
 
 /** The repositories tasks may work on, by name. */
 export const getRepositories = () => call<ListedRepository[]>('GET', '/repositories');

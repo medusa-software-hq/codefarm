@@ -7,6 +7,7 @@ import {
   deleteTask,
   editTask,
   setDependencies,
+  maxTaskRepositories,
 } from '../api.ts';
 import { Markdown } from './Markdown.tsx';
 
@@ -103,6 +104,15 @@ export function TaskFields({
             <button
               key={name}
               type="button"
+              disabled={
+                !fields.repositories.includes(name) &&
+                fields.repositories.length >= maxTaskRepositories
+              }
+              title={
+                fields.repositories.length >= maxTaskRepositories
+                  ? `A task works on at most ${maxTaskRepositories} repositories`
+                  : undefined
+              }
               className={`v2-pill${fields.repositories.includes(name) ? ' on' : ''}`}
               onClick={() =>
                 onChange({ ...fields, repositories: toggle(fields.repositories, name) })

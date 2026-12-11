@@ -167,7 +167,10 @@ function Flow({ cycle, selectedId, panelOpen, onSelect, onConnect, onDisconnect 
       onPaneClick={() => onSelect(null)}
       onConnect={({ source, target }) => onConnect({ source, target })}
       isValidConnection={({ source, target }) =>
-        source !== target && !edges.some((edge) => edge.source === source && edge.target === target)
+        source !== target &&
+        !edges.some((edge) => edge.source === source && edge.target === target) &&
+        // Refuses an edge that would close a loop, so it can't be drawn rather than failing after
+        !reaches(edges, target, source)
       }
       onEdgesDelete={(deleted) =>
         onDisconnect(deleted.map(({ source, target }) => ({ source, target })))
@@ -185,4 +188,21 @@ function Flow({ cycle, selectedId, panelOpen, onSelect, onConnect, onDisconnect 
       <Controls showInteractive={false} />
     </ReactFlow>
   );
+}
+
+/** Whether [to] can be reached from [from] along [edges]. */
+function reaches(edges: readonly Edge[], from: string, to: string): boolean {
+  const seen = new Set<string>();
+  const next = [from];
+  while (next.length > 0) {
+    const node = next.pop()!;
+    if (node === to) {
+      return true;
+    }
+    if (!seen.has(node)) {
+      seen.add(node);
+      next.push(...edges.filter((edge) => edge.source === node).map((edge) => edge.target));
+    }
+  }
+  return false;
 }
