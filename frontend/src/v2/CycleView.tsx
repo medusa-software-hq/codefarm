@@ -438,7 +438,7 @@ function Dot({ status }: { readonly status: Status }) {
 
 function Repos({ task }: { readonly task: Task | undefined }) {
   if (task === undefined) {
-    return <Skeleton width={64} height={16} />;
+    return <Skeleton width={64} height={16} className="v2-repos-wait" />;
   }
   return (
     <span className="v2-repos">
@@ -525,25 +525,11 @@ function Board({
             </header>
             <div className="v2-lane-hint">{column.hint}</div>
             <div className="v2-lane-cards">
-              {columnTasks.map(({ node, task, status }, index) => {
-                const yours = node.stage === 'human_review';
-                const firstOther =
-                  column.id === 'reviewing' &&
-                  !yours &&
-                  index > 0 &&
-                  columnTasks[index - 1]!.node.stage === 'human_review';
+              {columnTasks.map(({ node, task, status }) => {
                 return (
                   <div key={node.id} className="v2-card-slot">
-                    {column.id === 'reviewing' && yours && index === 0 && (
-                      <div className="v2-lane-sub you">In your review</div>
-                    )}
-                    {(firstOther || (column.id === 'reviewing' && !yours && index === 0)) && (
-                      <div className="v2-lane-sub">With the AI reviewer</div>
-                    )}
                     <button
-                      className={`v2-card${selected === node.id ? ' selected' : ''}${
-                        status.lane === 'attention' ? ' attention' : ''
-                      }`}
+                      className={`v2-card${selected === node.id ? ' selected' : ''}`}
                       onClick={() => onSelect(node.id)}
                     >
                       <div className="v2-card-title">{node.title}</div>

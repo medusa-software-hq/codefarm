@@ -26,14 +26,14 @@ export const columns: readonly {
   readonly label: string;
   readonly hint: string;
 }[] = [
-  { id: 'planned', label: 'Planned', hint: 'Drafts, and tasks waiting for others' },
+  { id: 'planned', label: 'Planned', hint: 'Drafts and waiting tasks' },
   {
     id: 'progress',
     label: 'In progress',
-    hint: 'The agent implements, opens drafts, waits for CI',
+    hint: 'Implementing, drafts, CI',
   },
-  { id: 'reviewing', label: 'In review', hint: 'AI review, then yours' },
-  { id: 'published', label: 'Published', hint: 'Pull requests ready for review' },
+  { id: 'reviewing', label: 'In review', hint: 'Your review and the AI’s' },
+  { id: 'published', label: 'Published', hint: 'Pull requests ready' },
 ];
 
 export function columnOf(stage: Stage): Column {
@@ -96,7 +96,7 @@ export function statusOf(
     return { lane: 'attention', label: 'Stopped', tone: 'attention', ask: 'stopped' };
   }
   if (stage === 'human_review') {
-    return { lane: 'attention', label: 'Ready for your review', tone: 'attention', ask: 'review' };
+    return { lane: 'attention', label: 'Ready for review', tone: 'attention', ask: 'review' };
   }
   return { lane: 'moving', label: movingLabels[stage] ?? 'Queued', tone: 'running' };
 }
