@@ -1,8 +1,25 @@
+import {
+  FloatingArrow,
+  FloatingPortal,
+  arrow,
+  autoUpdate,
+  flip,
+  offset,
+  shift,
+  useDismiss,
+  useFloating,
+  useFocus,
+  useHover,
+  useInteractions,
+  useRole,
+  useTransitionStyles,
+} from '@floating-ui/react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 /**
  * A hover tip of our own, in place of the browser's `title`: shows after a short pause, with a
- * heading and a line or two of help, below what it explains (or above, with `up`).
+ * heading and a line or two of help. Floating UI places it in a portal, so no scrolling or
+ * clipping container cuts it off, and flips or shifts it to stay on screen.
  */
 export function Tip({
   title,
@@ -17,14 +34,47 @@ export function Tip({
   readonly up?: boolean;
   readonly align?: 'start' | 'center' | 'end';
 }) {
+  const [open, setOpen] = useState(false);
+  const arrowRef = useRef<SVGSVGElement>(null);
+  const side = up ? 'top' : 'bottom';
+  const { refs, floatingStyles, context } = useFloating({
+    open,
+    onOpenChange: setOpen,
+    placement: align === 'center' ? side : `${side}-${align}`,
+    whileElementsMounted: autoUpdate,
+    middleware: [
+      offset(8),
+      flip({ padding: 8 }),
+      shift({ padding: 8 }),
+      arrow({ element: arrowRef }),
+    ],
+  });
+  const hover = useHover(context, { delay: { open: 350, close: 0 }, move: false });
+  const focus = useFocus(context);
+  const dismiss = useDismiss(context, { referencePress: true });
+  const role = useRole(context, { role: 'tooltip' });
+  const { getReferenceProps, getFloatingProps } = useInteractions([hover, focus, dismiss, role]);
+  const { isMounted, styles } = useTransitionStyles(context, { duration: 120 });
   return (
-    <span className="v2-tip">
-      {children}
-      <span className={`v2-tip-bubble ${up ? 'up' : 'down'} ${align}`} role="tooltip">
-        {title !== undefined && <span className="v2-tip-title">{title}</span>}
-        <span className="v2-tip-text">{text}</span>
+    <>
+      <span className="v2-tip" ref={refs.setReference} {...getReferenceProps()}>
+        {children}
       </span>
-    </span>
+      {isMounted && (
+        <FloatingPortal>
+          <div
+            ref={refs.setFloating}
+            className="v2-tip-bubble"
+            style={{ ...floatingStyles, ...styles }}
+            {...getFloatingProps()}
+          >
+            <FloatingArrow ref={arrowRef} context={context} fill="#1d1d1b" width={12} height={6} />
+            {title !== undefined && <span className="v2-tip-title">{title}</span>}
+            <span className="v2-tip-text">{text}</span>
+          </div>
+        </FloatingPortal>
+      )}
+    </>
   );
 }
 
