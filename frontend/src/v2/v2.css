@@ -2066,6 +2066,26 @@
 .v2-panel[aria-busy] .v2-panel-heading > .v2-skeleton {
   animation: v2-wait-in 450ms cubic-bezier(0.55, 0, 1, 0.45) 250ms both;
 }
+/* What arrives fades in fast, so it settles rather than pops */
+@keyframes v2-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.v2 .v2-card:not(.v2-card-wait),
+.v2-list tbody tr:not(.v2-list-wait, .v2-list-group),
+.v2-inbox-item:not(.v2-inbox-wait),
+.v2-inbox-moving,
+.v2-tab-body:not(.v2-panel-wait),
+.v2-nav-item,
+.v2-repos {
+  animation: v2-arrive 180ms cubic-bezier(0, 0, 0.2, 1) both;
+}
 @media (prefers-reduced-motion: reduce) {
   .v2 * {
     animation-duration: 1ms !important;
