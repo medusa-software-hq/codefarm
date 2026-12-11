@@ -529,6 +529,13 @@
 .v2-graph {
   flex: 1;
   min-height: 400px;
+  position: relative;
+}
+.v2-graph > .react-flow {
+  /* React Flow sets its own position inline, and needs a definite height */
+  position: absolute !important;
+  inset: 0;
+  height: auto !important;
 }
 
 /* Task panel */
@@ -963,4 +970,11 @@
   border-radius: 8px;
   z-index: 20;
   cursor: pointer;
+}
+
+.v2 .react-flow__controls-button {
+  padding: 4px;
+  border-radius: 0;
+  border: none;
+  border-bottom: 1px solid var(--line);
 }
