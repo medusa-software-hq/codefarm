@@ -21,7 +21,7 @@ jib {
   to { image = "service" }
   container {
     mainClass = application.mainClass.get()
-    ports = listOf("8080")
+    ports = listOf("8080", "8082")
     jvmFlags = listOf("-Dlogback.configurationFile=logback-json.xml")
   }
 }

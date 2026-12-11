@@ -230,3 +230,23 @@ export const addRepository = (name: string) => call<void>('POST', '/repositories
 
 /** Takes a repository off the list, unless a task that wasn't published works on it. */
 export const removeRepository = (name: string) => call<void>('DELETE', `/repositories/${name}`);
+
+/** An API key, which a program calls the API with, acting as the person who made it. */
+export type ApiKey = {
+  readonly id: string;
+  readonly name: string;
+  /** The key's first characters, to recognize it by: the key itself isn't kept. */
+  readonly prefix: string;
+  readonly createdAt: string;
+  /** When it was last used, to the minute, if it was. */
+  readonly lastUsedAt: string | null;
+};
+
+/** The person's API keys, oldest first. */
+export const getApiKeys = () => call<ApiKey[]>('GET', '/api-keys');
+
+/** Makes an API key, answering with the key itself, which is shown this once. */
+export const createApiKey = async (name: string) =>
+  (await call<{ key: string }>('POST', '/api-keys', { name })).key;
+
+export const revokeApiKey = (id: string) => call<void>('DELETE', `/api-keys/${id}`);

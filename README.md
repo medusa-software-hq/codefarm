@@ -17,7 +17,13 @@ task frontend:dev
 
 The local stack (`backend/local-stack`) starts a fresh embedded PostgreSQL, the worker and the service in one process, with the service on port 8080. `CODEFARM_LLM_BASE_URL` and `CODEFARM_LLM_MODEL` point it at another OpenAI-compatible API or model. Tasks' sandboxes are daemons in the same process, each in a temporary directory: they're not isolated, so their commands run as you.
 
-The frontend's dev server stands in for the Gateway, forwarding `/api/*` to the service, which names a fixed caller locally instead of reading IAP's headers.
+The frontend's dev server stands in for the Gateway, forwarding `/api/*` to the service, which names a fixed caller locally instead of reading IAP's headers. Programs call the API with keys made in the frontend, under "API keys", at `http://localhost:8082/impl/api/*`.
+
+## API keys
+
+People call the API from programs with keys of their own, each acting as the person who made it: `Authorization: Bearer cf_…`, at the environment's `api.` host in place of its `app.` one, e.g. `https://api.staging.codefarm.internal.medusa.software/cycles`, where the paths are the frontend's without `/api`. IAP isn't on for that host, so it signs nobody in.
+
+The service listens on two ports. On 8080, behind IAP, it tells callers by the headers IAP sets, and serves the keys' own API (`/impl/api/api-keys`), where people make, list and revoke them. On 8082, which the `api.` host routes to, it tells callers by their keys alone: it reads no header IAP sets, which anyone could set there, and doesn't serve the keys' own API, so a key can't make or revoke keys. Only a key's SHA-256 is kept, so a key is shown once, as it's made.
 
 ## How it works
 
@@ -29,7 +35,7 @@ Each step is a job: the agent's run, an AI's review, and publishing. The task's 
 
 The backend is two deployables, each an image of its own, built with Jib, and the sandbox image:
 
-- The **service** answers the API. It keeps the list of repositories, and each person's cycles and tasks, in PostgreSQL, and when their current cycle runs, or a task is given feedback or approved, it saves it with the job that comes next, and tells the worker. It migrates the database as it starts.
+- The **service** answers the API, to the frontend and to programs with API keys. It keeps the list of repositories, and each person's cycles and tasks, in PostgreSQL, and when their current cycle runs, or a task is given feedback or approved, it saves it with the job that comes next, and tells the worker. It migrates the database as it starts.
 - The **worker** runs the jobs. For a run of the agent or a review, it claims the job, starts the job's sandbox, brings the repositories in, asks the model, runs the tools the model calls in the sandbox, and asks again until the model answers without calling any. It saves every step as it goes, and the answer being written every 300 ms, so the browser follows the run by reading the task again, and a job whose worker stopped is carried on by the next from its last saved step, in the same sandbox. It holds each job under a lease it renews, so a job is run by one worker at a time. The sandbox is deleted once the job is over. A reviewer works the same way, in a sandbox of its own with the work submitted checked out, without `write_file` or `submit`, and ends by calling `approve` or `request_changes`. Publishing opens a pull request from the task's branch in each repository the agent submitted to, or updates the one open.
 - The **sandbox** image is what each job's sandbox runs: a daemon, and the tools agents work with. In the cluster, a sandbox is a pod of GKE Sandbox (gVisor), in a namespace of its own, on nodes that start only while tasks run.
 
@@ -52,4 +58,4 @@ A folder under `backend` is either a module, with `src`, or a group of modules, 
 - `sandbox/image`: the daemon's entry point in a sandbox, and the sandbox image's Dockerfile.
 - `local-stack`: both deployables in one process, with sandboxes in it too, for development and the end-to-end tests.
 
-In the cluster, the service reads `CODEFARM_DATABASE_URL_FILE` and `CODEFARM_WORKER_URL`. The worker reads `CODEFARM_DATABASE_URL_FILE`, `CODEFARM_LLM_API_KEY_FILE` and `CODEFARM_GITHUB_TOKEN_FILE`, and where sandboxes go: `CODEFARM_SANDBOX_NAMESPACE`, `CODEFARM_SANDBOX_IMAGE` and `CODEFARM_SANDBOX_WORKER_URL`, where their daemons dial it. The files are mounted from Secret Manager; the database's URL is as Neon gives it (`postgresql://…`). Each is required: a deployable missing one does not start. A sandbox's daemon reads `CODEFARM_WORKER_URL` and `CODEFARM_SANDBOX_TOKEN`, which the worker gives its pod.
+In the cluster, the service reads `CODEFARM_DATABASE_URL_FILE` and `CODEFARM_WORKER_URL`, and listens on 8080 behind IAP and on 8082 for API keys. The worker reads `CODEFARM_DATABASE_URL_FILE`, `CODEFARM_LLM_API_KEY_FILE` and `CODEFARM_GITHUB_TOKEN_FILE`, and where sandboxes go: `CODEFARM_SANDBOX_NAMESPACE`, `CODEFARM_SANDBOX_IMAGE` and `CODEFARM_SANDBOX_WORKER_URL`, where their daemons dial it. The files are mounted from Secret Manager; the database's URL is as Neon gives it (`postgresql://…`). Each is required: a deployable missing one does not start. A sandbox's daemon reads `CODEFARM_WORKER_URL` and `CODEFARM_SANDBOX_TOKEN`, which the worker gives its pod.

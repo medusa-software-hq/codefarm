@@ -7,11 +7,15 @@ import software.medusa.codefarm.backend.service.HttpWorkerWake
 import software.medusa.codefarm.backend.service.IapCallerSource
 import software.medusa.codefarm.backend.service.ServiceStarter
 
-/** The port the Deployment's container exposes, and its Service routes to. */
+/** The port the Deployment's container exposes, and its Service routes to, behind IAP. */
 private const val port = 8080
 
+/** The port programs reach the API at, with API keys, through a Service IAP isn't on for. */
+private const val apiPort = 8082
+
 /**
- * The service in the cluster, behind the Gateway and IAP: IAP names its callers, the database's URL
+ * The service in the cluster, behind the Gateway: IAP names its callers at [port], and their API
+ * keys name programs' at [apiPort], which IAP isn't on for. The database's URL
  * is a file mounted from Secret Manager (never printed: it holds the password), and the worker is
  * reached at its Service.
  */
@@ -24,6 +28,7 @@ fun main() {
           databaseUrl = databaseUrl,
           callerSource = IapCallerSource,
           workerWake = HttpWorkerWake(workerUrl),
+          apiPort = apiPort,
       )
       .use { Thread.currentThread().join() }
 }

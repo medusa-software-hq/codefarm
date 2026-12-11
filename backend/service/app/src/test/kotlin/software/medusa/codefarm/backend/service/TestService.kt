@@ -4,7 +4,10 @@ import io.micronaut.http.client.HttpClient
 import java.net.URI
 import software.medusa.codefarm.backend.storage.TestDatabase
 
-/** The service on a database of its own, for a test class; there's no worker for it to wake. */
+/**
+ * The service on a database of its own, for a test class, with the API's port for programs too;
+ * there's no worker for it to wake.
+ */
 class TestService(callerSource: CallerSource) : AutoCloseable {
   private val handle =
       ServiceStarter.start(
@@ -12,12 +15,18 @@ class TestService(callerSource: CallerSource) : AutoCloseable {
           databaseUrl = TestDatabase.create(),
           callerSource = callerSource,
           workerWake = {},
+          apiPort = 0,
       )
 
   val client: HttpClient = HttpClient.create(URI.create("http://localhost:${handle.port}").toURL())
 
+  /** A client of the API's port for programs, which take API keys. */
+  val apiClient: HttpClient =
+      HttpClient.create(URI.create("http://localhost:${checkNotNull(handle.apiPort)}").toURL())
+
   override fun close() {
     client.close()
+    apiClient.close()
     handle.close()
   }
 }

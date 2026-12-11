@@ -8,6 +8,9 @@ import software.medusa.codefarm.backend.worker.gitHub
 /** Where the frontend's dev server forwards the API. */
 private const val servicePort = 8080
 
+/** Where programs call the API with keys, made in the frontend, as at the API's host. */
+private const val apiPort = 8082
+
 /**
  * The stack on this machine, on a database of its own, started afresh each time, the model named by
  * `CODEFARM_LLM_*` (the key is required, the base URL and model optional), and GitHub reached with
@@ -29,9 +32,11 @@ fun main() {
             llm,
             gitHub { gitHubToken },
             servicePort,
+            apiPort,
         )
         .use {
           println("Codefarm's service is listening on ${it.service.port}")
+          println("Programs call its API with keys on ${it.service.apiPort}")
           Thread.currentThread().join()
         }
   }

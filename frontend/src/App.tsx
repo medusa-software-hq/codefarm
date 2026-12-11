@@ -28,6 +28,7 @@ import {
   setDependencies,
   stopCycle,
 } from './api.ts';
+import { ApiKeys } from './ApiKeys.tsx';
 import { type Dependency, Graph } from './Graph.tsx';
 import { Repositories } from './Repositories.tsx';
 import { TaskEditor } from './TaskEditor.tsx';
@@ -41,11 +42,15 @@ const taskInterval = 1000;
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/** What's open in the side panel: a task of the cycle, a new task being written, or nothing. */
+/**
+ * What's open in the side panel: a task of the cycle, a new task being written, the repositories,
+ * the person's API keys, or nothing.
+ */
 type Selection =
   | { readonly kind: 'task'; readonly id: string }
   | { readonly kind: 'new' }
   | { readonly kind: 'repositories' }
+  | { readonly kind: 'api-keys' }
   | null;
 
 const cycleLabels = {
@@ -290,6 +295,8 @@ export function App() {
     });
 
   const editable = cycle !== null && isEditable(cycle.state);
+  // What the side panel shows that isn't about the cycle seen
+  const panelWithoutCycle = selection?.kind === 'repositories' || selection?.kind === 'api-keys';
 
   return (
     <div className="app">
@@ -316,6 +323,9 @@ export function App() {
         <span className="spacer" />
         <button type="button" onClick={() => setSelection({ kind: 'repositories' })}>
           Repositories
+        </button>
+        <button type="button" onClick={() => setSelection({ kind: 'api-keys' })}>
+          API keys
         </button>
         {cycle !== null && (
           <>
@@ -391,7 +401,7 @@ export function App() {
             )
           )}
         </main>
-        {selection !== null && (cycle !== null || selection.kind === 'repositories') && (
+        {selection !== null && (cycle !== null || panelWithoutCycle) && (
           <aside className="panel">
             <button
               type="button"
@@ -407,6 +417,8 @@ export function App() {
                 onAdd={listRepository}
                 onRemove={unlistRepository}
               />
+            ) : selection.kind === 'api-keys' ? (
+              <ApiKeys onFailure={setFailure} />
             ) : cycle === null ? null : selection.kind === 'new' ? (
               <TaskEditor
                 key="new"
