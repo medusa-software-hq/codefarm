@@ -25,6 +25,10 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v6.4.0
 
+      # IntelliJ's sync creates every task of every project, which `build` alone never does
+      - name: Create every task
+        run: ./gradlew tasks --all
+
       - name: Build
         run: ./gradlew build
 
