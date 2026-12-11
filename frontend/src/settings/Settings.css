@@ -1,0 +1,73 @@
+.settings {
+  display: flex;
+  flex-direction: column;
+  max-width: 720px;
+  padding: 0 24px 24px;
+}
+
+.settings > .page-header {
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.settings > p {
+  margin: 0;
+}
+
+.settings-form {
+  display: flex;
+  gap: 8px;
+  margin: 14px 0;
+}
+
+.settings-form input {
+  flex: 1;
+}
+
+.settings-hint {
+  align-self: center;
+  font-size: 12px;
+}
+
+.settings-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.settings-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.settings-list li:last-child {
+  border-bottom: none;
+}
+
+.settings-secret {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 14px;
+  padding: 14px;
+  background: var(--attention-soft);
+  border: 1px solid var(--attention-line);
+  border-radius: 10px;
+}
+
+.settings-secret code {
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.settings-secret-actions {
+  display: flex;
+  gap: 8px;
+}

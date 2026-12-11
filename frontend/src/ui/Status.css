@@ -1,0 +1,72 @@
+.dot {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #c9c7c0;
+}
+
+.dot.attention {
+  background: var(--attention);
+}
+
+.dot.running {
+  background: var(--running);
+  animation: pulse 1.4s ease-in-out infinite;
+}
+
+.dot.done {
+  background: var(--done);
+}
+
+.dot.failed {
+  background: var(--failed);
+}
+
+.dot.draft {
+  background: transparent;
+  border: 1.5px dashed var(--faint);
+}
+
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.status.attention {
+  color: var(--attention);
+  font-weight: 600;
+}
+
+.status.failed {
+  color: var(--failed);
+  font-weight: 600;
+}
+
+.status.running {
+  color: var(--running);
+}
+
+.status.done {
+  color: var(--done);
+}
+
+.repositories {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.repository {
+  font: 11px var(--mono);
+  background: var(--tag);
+  border-radius: 4px;
+  padding: 1px 6px;
+  color: #4d4c47;
+  white-space: nowrap;
+}

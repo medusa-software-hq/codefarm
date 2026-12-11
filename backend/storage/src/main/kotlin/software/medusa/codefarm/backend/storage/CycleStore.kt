@@ -18,6 +18,13 @@ data class TaskNode(
     val state: String?,
     /** The tasks it depends on: the graph's edges into it. */
     val dependsOn: List<UUID>,
+    /** The repositories it works on, as `owner/name`, in order. */
+    val repositories: List<String>,
+    /**
+     * What its job is doing now, in a few words, while it's queued or running: e.g. its worker's
+     * step, the last line the agent is writing, or the tool it called last.
+     */
+    val activity: String?,
 )
 
 /** A cycle of the person's sequence, as its list shows it. */

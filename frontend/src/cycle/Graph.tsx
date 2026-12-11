@@ -1,4 +1,5 @@
 import '@xyflow/react/style.css';
+import './Graph.css';
 import dagre from '@dagrejs/dagre';
 import {
   Background,
@@ -15,9 +16,10 @@ import {
   useNodesState,
   useReactFlow,
 } from '@xyflow/react';
-import { useEffect, useMemo } from 'react';
-import { type Cycle, isEditable } from './api.ts';
-import { taskStatus } from './status.ts';
+import { useEffect, useMemo, useState } from 'react';
+import { type Cycle, isEditable } from '../api.ts';
+import { type Status, statusOf } from '../model/status.ts';
+import { StatusLabel } from '../ui/Status.tsx';
 
 const nodeWidth = 220;
 
@@ -28,8 +30,7 @@ const fitDelay = 100;
 
 type TaskNodeData = {
   readonly title: string;
-  readonly label: string;
-  readonly tone: string;
+  readonly status: Status;
   /** Whether it can be connected to other tasks, showing its handles. */
   readonly editable: boolean;
 };
@@ -47,10 +48,7 @@ function TaskNodeView({ data, selected }: NodeProps<TaskFlowNode>) {
       <div className="graph-node-title" title={data.title}>
         {data.title}
       </div>
-      <div className="graph-node-status">
-        <span className={`state-dot ${data.tone}`} />
-        {data.label}
-      </div>
+      <StatusLabel status={data.status} />
       <Handle type="source" position={Position.Right} />
     </div>
   );
@@ -87,7 +85,11 @@ function layout(cycle: Cycle): { nodes: TaskFlowNode[]; edges: Edge[] } {
       id: task.id,
       type: 'task',
       position: { x: x - nodeWidth / 2, y: y - nodeHeight / 2 },
-      data: { title: task.title, ...taskStatus(task.stage, task.state, cycle.state), editable },
+      data: {
+        title: task.title,
+        status: statusOf(task.stage, task.state, cycle.state),
+        editable,
+      },
       draggable: false,
       deletable: false,
       connectable: editable,
@@ -122,9 +124,11 @@ export function Graph(props: GraphProps) {
 function Flow({ cycle, selectedId, panelOpen, onSelect, onConnect, onDisconnect }: GraphProps) {
   const editable = isEditable(cycle.state);
   const laidOut = useMemo(() => layout(cycle), [cycle]);
-  const [nodes, setNodes, onNodesChange] = useNodesState<TaskFlowNode>([]);
-  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
+  // Starts with the laid-out graph, so the first paint is already fitted, not in a corner
+  const [nodes, setNodes, onNodesChange] = useNodesState<TaskFlowNode>(laidOut.nodes);
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(laidOut.edges);
   const { fitView } = useReactFlow();
+  const [fitted, setFitted] = useState(false);
 
   useEffect(() => {
     setNodes(laidOut.nodes.map((node) => ({ ...node, selected: node.id === selectedId })));
@@ -142,7 +146,14 @@ function Flow({ cycle, selectedId, panelOpen, onSelect, onConnect, onDisconnect 
   const shape = cycle.tasks.map((task) => task.id).join();
   useEffect(() => {
     // Once the flow has measured its new size
-    const timer = setTimeout(() => void fitView({ padding: 0.2, maxZoom: 1 }), fitDelay);
+    const timer = setTimeout(
+      () =>
+        void fitView({ padding: 0.2, maxZoom: 1, duration: fitted ? 200 : 0 }).then(() =>
+          setFitted(true),
+        ),
+      // The first fit needs no wait: the flow measured itself when it mounted
+      fitted ? fitDelay : 0,
+    );
     return () => clearTimeout(timer);
   }, [shape, panelOpen, fitView]);
 
@@ -157,7 +168,10 @@ function Flow({ cycle, selectedId, panelOpen, onSelect, onConnect, onDisconnect 
       onPaneClick={() => onSelect(null)}
       onConnect={({ source, target }) => onConnect({ source, target })}
       isValidConnection={({ source, target }) =>
-        source !== target && !edges.some((edge) => edge.source === source && edge.target === target)
+        source !== target &&
+        !edges.some((edge) => edge.source === source && edge.target === target) &&
+        // Refuses an edge that would close a loop, so it can't be drawn rather than failing after
+        !reaches(edges, target, source)
       }
       onEdgesDelete={(deleted) =>
         onDisconnect(deleted.map(({ source, target }) => ({ source, target })))
@@ -166,9 +180,30 @@ function Flow({ cycle, selectedId, panelOpen, onSelect, onConnect, onDisconnect 
       edgesFocusable={editable}
       deleteKeyCode={editable ? ['Backspace', 'Delete'] : null}
       minZoom={0.25}
+      fitView
+      fitViewOptions={{ padding: 0.2, maxZoom: 1 }}
+      // Hidden until fitted, so it never shows at the wrong place and then jumps
+      style={{ opacity: fitted ? 1 : 0 }}
     >
       <Background />
       <Controls showInteractive={false} />
     </ReactFlow>
   );
+}
+
+/** Whether [to] can be reached from [from] along [edges]. */
+function reaches(edges: readonly Edge[], from: string, to: string): boolean {
+  const seen = new Set<string>();
+  const next = [from];
+  while (next.length > 0) {
+    const node = next.pop()!;
+    if (node === to) {
+      return true;
+    }
+    if (!seen.has(node)) {
+      seen.add(node);
+      next.push(...edges.filter((edge) => edge.source === node).map((edge) => edge.target));
+    }
+  }
+  return false;
 }

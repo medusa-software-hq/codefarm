@@ -1,0 +1,325 @@
+/* The tokens every component's styles use, and the look of the plain elements */
+
+:root {
+  --bg: #fbfbfa;
+  --surface: #ffffff;
+  --sidebar: #f3f3f1;
+  --subtle: #f6f6f4;
+  --tag: #f1f0ec;
+  --line: #e6e5e1;
+  --line-strong: #cfcdc6;
+  --text: #1d1d1b;
+  --muted: #6f6e69;
+  --faint: #a8a59c;
+
+  --accent: #3355ff;
+  --accent-strong: #2443e6;
+  --accent-soft: #eef1ff;
+  --attention: #c2410c;
+  --attention-soft: #fff4ec;
+  --attention-line: #f6d4bd;
+  --running: #2563eb;
+  --running-soft: #f1f5ff;
+  --done: #15803d;
+  --done-soft: #effaf2;
+  --done-line: #bfe6cb;
+  --failed: #b91c1c;
+  --failed-soft: #fef1f1;
+  --failed-line: #f5caca;
+
+  --radius: 8px;
+  --radius-small: 6px;
+  --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.04);
+  --shadow-float: 0 12px 32px rgb(0 0 0 / 0.16);
+
+  /* Placeholders wait before they show and then fade in, so a quick load never flashes them */
+  --wait-in: wait-in 450ms cubic-bezier(0.55, 0, 1, 0.45) 250ms both;
+  /* What arrives fades in fast, so it settles rather than pops */
+  --arrive: arrive 180ms cubic-bezier(0, 0, 0.2, 1) both;
+
+  color-scheme: light;
+  background: var(--bg);
+  color: var(--text);
+  font:
+    14px/1.45 Inter,
+    system-ui,
+    -apple-system,
+    sans-serif;
+}
+
+body {
+  margin: 0;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+h1 {
+  font-size: 20px;
+  font-weight: 650;
+  margin: 0;
+}
+
+h2 {
+  font-size: 17px;
+  font-weight: 650;
+  margin: 0;
+}
+
+h3 {
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  margin: 0;
+}
+
+code,
+pre,
+kbd {
+  font-family: var(--mono);
+}
+
+kbd {
+  font-size: 11px;
+  border: 1px solid var(--line);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  padding: 0 4px;
+  background: var(--surface);
+}
+
+a {
+  color: var(--accent);
+}
+
+/* Buttons: plain by default; `primary`, `danger` and `danger-solid` for what they say */
+
+button {
+  font: inherit;
+  color: inherit;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: var(--radius-small);
+  padding: 5px 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+button:hover:not(:disabled) {
+  border-color: var(--line-strong);
+  background: #fafaf8;
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: white;
+}
+
+button.primary:hover:not(:disabled) {
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+}
+
+button.danger {
+  color: var(--failed);
+}
+
+button.danger-solid {
+  background: var(--failed);
+  border-color: var(--failed);
+  color: white;
+}
+
+button.danger-solid:hover:not(:disabled) {
+  background: #991b1b;
+  border-color: #991b1b;
+}
+
+/* A button that reads as text, e.g. a close cross or a link */
+button.bare {
+  border: none;
+  background: none;
+  padding: 0 4px;
+}
+
+button.bare:hover:not(:disabled) {
+  border: none;
+  background: none;
+  color: var(--text);
+}
+
+button.close {
+  font-size: 20px;
+  line-height: 1;
+  color: var(--muted);
+}
+
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-small);
+  padding: 6px 10px;
+  background: var(--surface);
+}
+
+input:focus,
+textarea:focus {
+  outline: 2px solid var(--accent-soft);
+  border-color: var(--accent);
+}
+
+/* Shared bits of text */
+
+.muted {
+  color: var(--muted);
+}
+
+.error {
+  color: var(--failed);
+}
+
+.spacer {
+  flex: 1;
+}
+
+.count {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  background: #ecebe7;
+  border-radius: 999px;
+  padding: 0 7px;
+}
+
+.chip {
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 999px;
+  padding: 1px 8px;
+  background: #ecebe7;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.chip.running {
+  background: #e7efff;
+  color: var(--running);
+}
+
+.chip.editing {
+  background: #fff7d6;
+  color: #8a6100;
+}
+
+.chip.done {
+  background: #e6f6eb;
+  color: var(--done);
+}
+
+.progress {
+  display: block;
+  height: 4px;
+  background: rgb(0 0 0 / 0.08);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.progress > span {
+  display: block;
+  height: 100%;
+  background: var(--done);
+}
+
+.empty {
+  padding: 48px;
+  text-align: center;
+  color: var(--muted);
+}
+
+.empty.small {
+  padding: 24px 8px;
+  font-size: 13px;
+}
+
+/* A segmented switch, e.g. between views, or Write and Preview */
+.segmented {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 2px;
+  background: var(--sidebar);
+}
+
+.segmented button {
+  border: none;
+  background: transparent;
+  padding: 3px 12px;
+  border-radius: 5px;
+}
+
+.segmented button:hover:not(:disabled) {
+  border: none;
+  background: rgb(255 255 255 / 0.6);
+}
+
+.segmented button.active,
+.segmented button.active:hover {
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+}
+
+@keyframes wait-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
+  }
+}

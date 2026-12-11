@@ -144,21 +144,41 @@ internal fun tasksOf(connection: Connection, id: UUID): List<TaskNode> {
             it.getObject(1, UUID::class.java) to it.getObject(2, UUID::class.java)
           }
           .groupBy({ it.first }, { it.second })
+  val repositories =
+      connection
+          .query(
+              """
+              SELECT r.task_id, r.repository FROM task_repositories r
+              JOIN tasks t ON t.id = r.task_id WHERE t.cycle_id = ? ORDER BY r.position
+              """,
+              id,
+          ) {
+            it.getObject(1, UUID::class.java) to it.getString(2)
+          }
+          .groupBy({ it.first }, { it.second })
   return connection.query(
       """
-      SELECT t.id, t.title, t.stage,
-        (SELECT j.state FROM jobs j WHERE j.task_id = t.id ORDER BY j.id DESC LIMIT 1) AS state
-      FROM tasks t WHERE t.cycle_id = ? ORDER BY t.created_at, t.id
+      SELECT t.id, t.title, t.stage, j.state, j.step, right(j.partial, $partialTail) AS partial,
+        (SELECT m.tool_calls -> -1 -> 'function' FROM messages m
+          WHERE m.job_id = j.id ORDER BY m.id DESC LIMIT 1) AS last_call
+      FROM tasks t
+      LEFT JOIN LATERAL (
+        SELECT id, state, step, partial FROM jobs WHERE task_id = t.id ORDER BY id DESC LIMIT 1
+      ) j ON true
+      WHERE t.cycle_id = ? ORDER BY t.created_at, t.id
       """,
       id,
   ) {
     val taskId = it.getObject("id", UUID::class.java)
+    val state = it.getString("state")
     TaskNode(
         taskId,
         it.getString("title"),
         it.getString("stage"),
-        it.getString("state"),
+        state,
         dependencies[taskId].orEmpty(),
+        repositories[taskId].orEmpty(),
+        activityOf(state, it.getString("step"), it.getString("partial"), it.getString("last_call")),
     )
   }
 }
