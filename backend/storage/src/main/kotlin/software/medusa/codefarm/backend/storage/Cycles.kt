@@ -1,6 +1,7 @@
 package software.medusa.codefarm.backend.storage
 
 import io.micronaut.serde.ObjectMapper
+import java.io.IOException
 import java.sql.Connection
 import java.util.UUID
 
@@ -215,15 +216,19 @@ internal fun activityOf(
 
 /** A tool's call, as `name command` or `name path`, from its `function` as the API gives it. */
 private fun callSummary(function: String): String {
-  val call =
-      runCatching { activityMapper.readValue(function, ToolCallFunction::class.java) }.getOrNull()
-          ?: return "Thinking…"
-  val arguments = runCatching {
-    activityMapper.readValue(call.arguments, Map::class.java)
-  }.getOrNull()
+  val call = parsed(function, ToolCallFunction::class.java) ?: return "Thinking…"
+  val arguments = parsed(call.arguments, Map::class.java)
   val subject = (arguments?.get("command") ?: arguments?.get("path"))?.toString()
   return listOfNotNull(call.name, subject).joinToString(" ").take(activityLength)
 }
+
+/** [json] read as a [type], or null if it isn't one. */
+private fun <T> parsed(json: String, type: Class<T>): T? =
+    try {
+      activityMapper.readValue(json, type)
+    } catch (_: IOException) {
+      null
+    }
 
 /**
  * Stops the tasks of the cycle [id]: cancels their jobs, and takes those that weren't published
