@@ -176,7 +176,8 @@ button.danger {
 .field input,
 .field textarea,
 .dependencies select,
-.add-repository input {
+.add-repository input,
+.add-api-key input {
   font: inherit;
   font-weight: normal;
   padding: 0.5rem;
@@ -207,14 +208,16 @@ button.danger {
 }
 
 .dependencies ul,
-.repository-list {
+.repository-list,
+.api-key-list {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .dependencies li,
-.repository-list li {
+.repository-list li,
+.api-key-list li {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -222,7 +225,8 @@ button.danger {
 }
 
 .dependencies .remove,
-.repository-list .remove {
+.repository-list .remove,
+.api-key-list .remove {
   border: none;
   background: none;
   color: var(--muted);
@@ -460,13 +464,28 @@ button.link {
   font-weight: 600;
 }
 
-.add-repository {
+.add-repository,
+.add-api-key {
   display: flex;
   gap: 0.5rem;
 }
 
-.add-repository input {
+.add-repository input,
+.add-api-key input {
   flex: 1;
+}
+
+.api-key-list small {
+  display: block;
+}
+
+.new-api-key code {
+  display: block;
+  padding: 0.5rem;
+  border-radius: 0.375rem;
+  background: var(--hover);
+  overflow-wrap: anywhere;
+  user-select: all;
 }
 
 .cycles {

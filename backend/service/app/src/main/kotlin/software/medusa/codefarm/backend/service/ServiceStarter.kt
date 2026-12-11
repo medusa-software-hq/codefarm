@@ -2,6 +2,8 @@ package software.medusa.codefarm.backend.service
 
 import io.micronaut.context.ApplicationContext
 import io.micronaut.runtime.server.EmbeddedServer
+import javax.sql.DataSource
+import software.medusa.codefarm.backend.storage.ApiKeyStore
 import software.medusa.codefarm.backend.storage.CycleStore
 import software.medusa.codefarm.backend.storage.Database
 import software.medusa.codefarm.backend.storage.RepositoryStore
@@ -10,8 +12,11 @@ import software.medusa.codefarm.backend.storage.TaskStore
 
 /** The service, running; closing it stops it. */
 interface ServiceHandle : AutoCloseable {
-  /** The port it listens on. */
+  /** The port it listens on for the frontend, behind IAP. */
   val port: Int
+
+  /** The port it listens on for programs, which call with API keys, if it opened one. */
+  val apiPort: Int?
 }
 
 /** Service starter. */
@@ -19,6 +24,10 @@ data object ServiceStarter {
   /**
    * Starts the service on [port] (0 for any free one), keeping tasks in the database at
    * [databaseUrl], telling who calls by [callerSource], and waking the worker by [workerWake].
+   *
+   * Given [apiPort] (0 for any free one), it also serves the API there to programs, telling who
+   * calls by their API keys alone. That port serves the same API, but not the keys' own, so a key
+   * can't make or revoke keys; and the headers IAP sets mean nothing there.
    *
    * The schema is brought up to date before the server listens, so no request meets a table that
    * isn't there yet; the worker never migrates. Every object is made here, before the server
@@ -29,49 +38,80 @@ data object ServiceStarter {
       databaseUrl: String,
       callerSource: CallerSource,
       workerWake: WorkerWake,
+      apiPort: Int? = null,
   ): ServiceHandle {
     val dataSource = Database.connect(databaseUrl)
+    val opened = mutableListOf<AutoCloseable>(dataSource)
 
-    // A start that fails here must not leave the pool open behind it
-    runCatching { Database.migrate(dataSource) }.onFailure { dataSource.close() }.getOrThrow()
+    fun closeAll() = opened.asReversed().forEach { runCatching { it.close() } }
 
-    val context = runCatching {
-      ApplicationContext.builder()
-          .banner(false)
-          .deduceEnvironment(false)
-          .eagerInitSingletons(true)
-          .singletons(
-              CallerFilter(callerSource),
-              TaskController(TaskStore(dataSource), workerWake),
-              CycleController(CycleStore(dataSource), workerWake),
-              TaskGraphController(TaskGraphStore(dataSource)),
-              RepositoryController(RepositoryStore(dataSource)),
-          )
-          .properties(
-              mapOf("micronaut.application.name" to "service", "micronaut.server.port" to port)
-          )
-          .start()
-    }
-        .onFailure { dataSource.close() }
-        .getOrThrow()
+    val started = runCatching {
+      // A start that fails here must not leave the pool open behind it
+      Database.migrate(dataSource)
 
-    val server = runCatching {
-      context.getBean(EmbeddedServer::class.java).start()
-    }
-        .onFailure {
-          context.close()
-          dataSource.close()
-        }
-        .getOrThrow()
+      val main = serve(port, dataSource, callerSource, workerWake, manageApiKeys = true)
+      opened += main
+      val apiKeys = ApiKeyCallerSource(ApiKeyStore(dataSource))
+      val api = apiPort?.let { serve(it, dataSource, apiKeys, workerWake, manageApiKeys = false) }
+      api?.let { opened += it }
 
-    return object : ServiceHandle {
-      override val port = server.port
+      object : ServiceHandle {
+        override val port = main.port
+        override val apiPort = api?.port
 
-      override fun close() {
-        server.close()
-        context.close()
-        dataSource.close()
+        override fun close() = closeAll()
       }
+    }
+
+    return started.onFailure { closeAll() }.getOrThrow()
+  }
+
+  /** Serves the API on [port], to callers told by [callerSource]. */
+  private fun serve(
+      port: Int,
+      dataSource: DataSource,
+      callerSource: CallerSource,
+      workerWake: WorkerWake,
+      manageApiKeys: Boolean,
+  ): Server {
+    val context =
+        ApplicationContext.builder()
+            .banner(false)
+            .deduceEnvironment(false)
+            .eagerInitSingletons(true)
+            .singletons(
+                CallerFilter(callerSource),
+                TaskController(TaskStore(dataSource), workerWake),
+                CycleController(CycleStore(dataSource), workerWake),
+                TaskGraphController(TaskGraphStore(dataSource)),
+                RepositoryController(RepositoryStore(dataSource)),
+                ApiKeyStore(dataSource),
+            )
+            .properties(
+                mapOf(
+                    "micronaut.application.name" to "service",
+                    "micronaut.server.port" to port,
+                    manageApiKeysProperty to manageApiKeys.toString(),
+                )
+            )
+            .start()
+
+    val server = runCatching { context.getBean(EmbeddedServer::class.java).start() }
+
+    return Server(context, server.onFailure { context.close() }.getOrThrow())
+  }
+
+  /** One of the service's servers, and the context it runs in. */
+  private class Server(
+      private val context: ApplicationContext,
+      private val server: EmbeddedServer,
+  ) : AutoCloseable {
+    val port: Int
+      get() = server.port
+
+    override fun close() {
+      server.close()
+      context.close()
     }
   }
 }
