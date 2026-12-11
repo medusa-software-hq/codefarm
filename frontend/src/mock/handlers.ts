@@ -2,8 +2,11 @@ import { http, HttpResponse } from 'msw/http';
 import type { TaskForm } from '../api.ts';
 import * as store from './store.ts';
 
-/** How long the fake service takes to answer, so loading states show. */
-const latencyMs = 120;
+/**
+ * How long the fake service takes to answer, so loading states show: 120ms, or what `?latency=`
+ * in the address asks for, to look at them slowly.
+ */
+const latencyMs = Number(new URLSearchParams(window.location.search).get('latency') ?? 120) || 0;
 
 const delay = () => new Promise((resolve) => setTimeout(resolve, latencyMs));
 

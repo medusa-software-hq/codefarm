@@ -1750,7 +1750,11 @@
   border-radius: 8px;
   background: #1d1d1b;
   color: #f4f3ef;
-  font-family: Inter, system-ui, -apple-system, sans-serif;
+  font-family:
+    Inter,
+    system-ui,
+    -apple-system,
+    sans-serif;
   font-size: 12px;
   line-height: 1.45;
   font-weight: 400;
@@ -1956,4 +1960,66 @@
   background: #2443e6;
   border-color: #2443e6;
   color: white;
+}
+
+/* Loading states */
+.v2-skeleton {
+  display: inline-block;
+  border-radius: 5px;
+  background: linear-gradient(90deg, #ecebe7 0%, #f5f4f1 50%, #ecebe7 100%);
+  background-size: 200% 100%;
+  animation: v2-shimmer 1.3s ease-in-out infinite;
+  vertical-align: middle;
+}
+@keyframes v2-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .v2-skeleton {
+    animation: none;
+  }
+}
+.v2-skeleton-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.v2 .v2-card.v2-card-wait {
+  gap: 9px;
+  cursor: default;
+}
+.v2-list-wait td {
+  padding-top: 12px;
+  padding-bottom: 12px;
+}
+.v2-inbox-wait {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.v2-panel-wait {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+.v2-graph.loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.v2-graph-wait {
+  display: flex;
+  gap: 70px;
+  opacity: 0.8;
+}
+.v2-nav-wait {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 9px;
 }

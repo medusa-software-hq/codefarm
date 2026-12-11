@@ -1,18 +1,17 @@
-import { useState } from 'react';
-import { type Cycle, type Task, approve, retry, sendFeedback } from '../api.ts';
+import { type Cycle, type Task, approve, retry } from '../api.ts';
 import { liveLine, useTasks } from './CycleView.tsx';
 import { type Ask, lastWords, shortName, taskStatus, verdictOf } from './model.ts';
+import { Skeleton, SkeletonLines } from './Skeleton.tsx';
 
 const groups: readonly { readonly ask: Ask; readonly label: string }[] = [
-  { ask: 'question', label: 'Agents waiting for an answer' },
   { ask: 'review', label: 'Ready for your review' },
   { ask: 'failed', label: 'Failed' },
   { ask: 'stopped', label: 'Stopped' },
 ];
 
 /**
- * What needs the person, across the current cycle, each with the action it needs inline: answer the
- * agent, approve the work, or try again. Below, what's moving, so they know it's not stuck.
+ * What needs the person, across the current cycle, each with the action it needs inline: approve the
+ * work, or try again. Below, what's moving, so they know it's not stuck.
  */
 export function Inbox({
   current,
@@ -26,8 +25,29 @@ export function Inbox({
   readonly onError: (error: unknown) => void;
 }) {
   const tasks = useTasks(current);
-  if (current === null) {
-    return <div className="v2-empty">Loading…</div>;
+  if (current === null || tasks === null) {
+    return (
+      <div className="v2-inbox" aria-busy>
+        <header className="v2-cycle-header">
+          <div className="v2-cycle-title">
+            <h1>Inbox</h1>
+            {current !== null && <span className="v2-muted">Cycle {current.number}</span>}
+          </div>
+        </header>
+        <section className="v2-inbox-group">
+          <h3>
+            <Skeleton width={160} height={14} />
+          </h3>
+          {[0, 1].map((index) => (
+            <article key={index} className="v2-inbox-item v2-inbox-wait">
+              <Skeleton width="45%" height={15} />
+              <SkeletonLines lines={2} />
+              <Skeleton width={150} height={28} />
+            </article>
+          ))}
+        </section>
+      </div>
+    );
   }
 
   const all = current.tasks.flatMap((node) => {
@@ -111,7 +131,6 @@ function InboxItem({
   readonly onChanged: () => Promise<void>;
   readonly onError: (error: unknown) => void;
 }) {
-  const [reply, setReply] = useState('');
   const job = task.jobs.at(-1);
   const act = async (action: () => Promise<unknown>) => {
     try {
@@ -138,7 +157,6 @@ function InboxItem({
         </span>
       </div>
 
-      {ask === 'question' && <blockquote>{lastWords(job)}</blockquote>}
       {ask === 'review' && (
         <p className="v2-muted">
           {review !== undefined && verdictOf(review) !== null
@@ -150,41 +168,19 @@ function InboxItem({
         <p className="v2-error">{job.error}</p>
       )}
 
-      {ask === 'question' ? (
-        <div className="v2-inbox-reply">
-          <input
-            placeholder="Answer…"
-            value={reply}
-            onChange={(event) => setReply(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && reply.trim()) {
-                void act(() => sendFeedback(task.id, reply));
-              }
-            }}
-          />
-          <button
-            className="primary"
-            disabled={!reply.trim()}
-            onClick={() => void act(() => sendFeedback(task.id, reply))}
-          >
-            Reply
+      <div className="v2-next-actions">
+        {ask === 'review' && (
+          <button className="primary" onClick={() => void act(() => approve(task.id))}>
+            ✓ Approve and publish
           </button>
-        </div>
-      ) : (
-        <div className="v2-next-actions">
-          {ask === 'review' && (
-            <button className="primary" onClick={() => void act(() => approve(task.id))}>
-              ✓ Approve and publish
-            </button>
-          )}
-          {(ask === 'failed' || ask === 'stopped') && (
-            <button className="primary" onClick={() => void act(() => retry(task.id))}>
-              ↻ Try again
-            </button>
-          )}
-          <button onClick={onOpen}>Open</button>
-        </div>
-      )}
+        )}
+        {(ask === 'failed' || ask === 'stopped') && (
+          <button className="primary" onClick={() => void act(() => retry(task.id))}>
+            ↻ Try again
+          </button>
+        )}
+        <button onClick={onOpen}>Open</button>
+      </div>
     </article>
   );
 }

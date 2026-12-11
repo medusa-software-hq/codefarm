@@ -16,6 +16,7 @@ import { liveLine } from './CycleView.tsx';
 import { Markdown } from './Markdown.tsx';
 import { lastWords, shortName, statusOf, taskStatus, verdictOf } from './model.ts';
 import { TaskDialog } from './NewTask.tsx';
+import { Skeleton, SkeletonLines } from './Skeleton.tsx';
 
 type Tab = 'definition' | 'run';
 type SectionId = 'work' | 'ai' | 'you' | 'publish';
@@ -121,16 +122,11 @@ const toneOfJobs = (jobs: readonly Job[]): Tone => {
 };
 
 /** Each section of the timeline, how it stands, and how many rounds it had. */
-function sectionsOf(task: Task, timeline: Timeline, cycle: Cycle) {
-  const status = taskStatus(task, cycle.state);
+function sectionsOf(task: Task, timeline: Timeline) {
   const lastJob = task.jobs.at(-1);
-  const inInitial = timeline.ai.length === 0 && timeline.you.length === 0;
   const sections: { id: SectionId; label: string; tone: Tone; rounds?: number }[] = [];
 
-  let work = toneOfJobs(timeline.initial);
-  if (status.ask === 'question' && inInitial) {
-    work = 'attention';
-  }
+  const work = toneOfJobs(timeline.initial);
   sections.push({ id: 'work', label: 'Initial work', tone: work });
 
   if (task.aiReview) {
@@ -255,7 +251,42 @@ export function TaskPanel({
   };
 
   if (task === null || cycle === null) {
-    return <aside className="v2-panel">Loading…</aside>;
+    const node = cycle?.tasks.find((candidate) => candidate.id === id);
+    const status =
+      node !== undefined && cycle !== null ? statusOf(node.stage, node.state, cycle.state) : null;
+    return (
+      <aside className="v2-panel" aria-busy>
+        <header className="v2-panel-header">
+          <div className="v2-panel-heading">
+            {status !== null ? (
+              <div className={`v2-card-status ${status.tone}`}>
+                <span className={`v2-dot ${status.tone}`} />
+                {status.label}
+              </div>
+            ) : (
+              <Skeleton width={110} />
+            )}
+            {node !== undefined ? <h2>{node.title}</h2> : <Skeleton width="70%" height={22} />}
+          </div>
+          <button className="v2-icon-button" onClick={onClose} title="Close (Esc)">
+            ×
+          </button>
+        </header>
+        <div className="v2-tabs" role="tablist">
+          <button role="tab" disabled>
+            Definition
+          </button>
+          <button role="tab" disabled>
+            Run
+          </button>
+        </div>
+        <div className="v2-tab-body v2-panel-wait">
+          <Skeleton height={44} />
+          <SkeletonLines lines={4} />
+          <SkeletonLines lines={3} />
+        </div>
+      </aside>
+    );
   }
 
   const status = taskStatus(task, cycle.state);
@@ -334,7 +365,6 @@ export function TaskPanel({
       ) : (
         <Run
           task={task}
-          cycle={cycle}
           timeline={timeline}
           section={section ?? at}
           onSection={(next) => setSection(next === at ? null : next)}
@@ -368,20 +398,18 @@ export function TaskPanel({
 /** The run: the timeline, whose sections are tabs, and the section picked. */
 function Run({
   task,
-  cycle,
   timeline,
   section,
   onSection,
   act,
 }: {
   readonly task: Task;
-  readonly cycle: Cycle;
   readonly timeline: Timeline;
   readonly section: SectionId;
   readonly onSection: (section: SectionId) => void;
   readonly act: (action: () => Promise<unknown>) => Promise<void>;
 }) {
-  const sections = sectionsOf(task, timeline, cycle);
+  const sections = sectionsOf(task, timeline);
   const lastJob = task.jobs.at(-1);
   return (
     <div className="v2-run">
@@ -407,13 +435,7 @@ function Run({
 
       <div className="v2-tab-body">
         {section === 'work' && (
-          <WorkLog
-            jobs={timeline.initial}
-            latest={lastJob}
-            task={task}
-            act={act}
-            canAnswer={timeline.ai.length === 0 && timeline.you.length === 0}
-          />
+          <WorkLog jobs={timeline.initial} latest={lastJob} task={task} act={act} />
         )}
         {section === 'ai' && (
           <AiReview task={task} rounds={timeline.ai} latest={lastJob} act={act} />
@@ -483,29 +505,24 @@ const startLabels: Partial<Record<NonNullable<Job['trigger']>, string>> = {
 
 /**
  * The agent's work, as a conversation: what it said and the tools it ran, job after job, with
- * the person's answers between, and the box to answer it, or to stop or retry it, at the end.
+ * the person's change requests between, and the buttons to stop or retry it at the end.
  */
 function WorkLog({
   jobs,
   latest,
   task,
   act,
-  canAnswer = false,
 }: {
   readonly jobs: readonly Job[];
   readonly latest: Job | undefined;
   readonly task: Task;
   readonly act?: (action: () => Promise<unknown>) => Promise<void>;
-  readonly canAnswer?: boolean;
 }) {
-  const [reply, setReply] = useState('');
   if (jobs.length === 0) {
     return <div className="v2-empty small">Nothing yet.</div>;
   }
   const last = jobs.at(-1)!;
   const isLatest = last === latest;
-  const asking =
-    canAnswer && isLatest && last.kind === 'work' && last.state === 'done' && task.stage === 'work';
 
   return (
     <div className="v2-chat">
@@ -572,33 +589,6 @@ function WorkLog({
           <button className="primary" onClick={() => void act(() => retry(task.id))}>
             ↻ Carry on
           </button>
-        </div>
-      )}
-
-      {asking && act !== undefined && (
-        <div className="v2-composer attention">
-          <div className="v2-composer-hint">The agent is waiting for your answer</div>
-          <textarea
-            rows={3}
-            placeholder="Answer the agent…"
-            value={reply}
-            onChange={(event) => setReply(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && reply.trim()) {
-                void act(() => sendFeedback(task.id, reply));
-              }
-            }}
-          />
-          <div className="v2-composer-actions">
-            <span className="v2-muted">⌘↵ to send</span>
-            <button
-              className="primary"
-              disabled={!reply.trim()}
-              onClick={() => void act(() => sendFeedback(task.id, reply))}
-            >
-              Reply
-            </button>
-          </div>
         </div>
       )}
     </div>

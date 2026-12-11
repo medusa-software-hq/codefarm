@@ -21,13 +21,20 @@ import {
   shortName,
   statusOf,
 } from './model.ts';
+import { Skeleton, SkeletonCard } from './Skeleton.tsx';
 import { Popover, Tip } from './Tip.tsx';
 
 export type ViewMode = 'board' | 'list' | 'graph';
 
-/** Every task of a cycle in full, read again as the cycle changes, for cards that say more. */
-export function useTasks(cycle: Cycle | null): ReadonlyMap<string, Task> {
-  const [tasks, setTasks] = useState<ReadonlyMap<string, Task>>(new Map());
+/**
+ * Every task of a cycle in full, read again as the cycle changes, for cards that say more; null
+ * until they are first read, so views can show they're loading rather than empty.
+ */
+export function useTasks(cycle: Cycle | null): ReadonlyMap<string, Task> | null {
+  const [read, setRead] = useState<{
+    readonly cycle: string;
+    readonly tasks: ReadonlyMap<string, Task>;
+  } | null>(null);
   const key = JSON.stringify(cycle?.tasks ?? []);
   useEffect(() => {
     if (cycle === null) {
@@ -36,7 +43,7 @@ export function useTasks(cycle: Cycle | null): ReadonlyMap<string, Task> {
     let live = true;
     void Promise.all(cycle.tasks.map((task) => getTask(task.id))).then((fresh) => {
       if (live) {
-        setTasks(new Map(fresh.map((task) => [task.id, task])));
+        setRead({ cycle: cycle.id, tasks: new Map(fresh.map((task) => [task.id, task])) });
       }
     });
     return () => {
@@ -45,7 +52,7 @@ export function useTasks(cycle: Cycle | null): ReadonlyMap<string, Task> {
     // Reads again on every poll while something runs, to follow its step
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, cycle]);
-  return tasks;
+  return read !== null && read.cycle === cycle?.id ? read.tasks : null;
 }
 
 /** What a running task is doing right now, in a few words. */
@@ -82,6 +89,7 @@ export function liveLine(task: Task | undefined): string | null {
  */
 export function CycleView({
   cycle,
+  loading = false,
   summary,
   mode,
   selected,
@@ -93,6 +101,8 @@ export function CycleView({
   onError,
 }: {
   readonly cycle: Cycle;
+  /** Whether [cycle] is only what its summary says, its tasks still being read. */
+  readonly loading?: boolean;
   readonly summary: CycleSummary | undefined;
   readonly mode: ViewMode;
   readonly selected: string | null;
@@ -113,7 +123,7 @@ export function CycleView({
     return cycle.tasks
       .map((node) => ({
         node,
-        task: tasks.get(node.id),
+        task: tasks?.get(node.id),
         status: statusOf(node.stage, node.state, cycle.state),
       }))
       .filter(
@@ -126,7 +136,7 @@ export function CycleView({
 
   const titles = new Map(cycle.tasks.map((task) => [task.id, task.title]));
   const published = summary?.published ?? 0;
-  const total = cycle.tasks.length;
+  const total = loading ? (summary?.tasks ?? 0) : cycle.tasks.length;
 
   const act = async (action: () => Promise<unknown>) => {
     try {
@@ -244,7 +254,35 @@ export function CycleView({
         />
       </div>
 
-      {total === 0 ? (
+      {loading ? (
+        mode === 'graph' ? (
+          <div className="v2-graph loading">
+            <div className="v2-graph-wait">
+              <Skeleton width={180} height={52} />
+              <Skeleton width={180} height={52} />
+              <Skeleton width={180} height={52} />
+            </div>
+          </div>
+        ) : mode === 'board' ? (
+          <Board
+            rows={[]}
+            loading={Math.max(1, Math.min(total, 6))}
+            titles={new Map()}
+            selected={null}
+            onSelect={onSelect}
+            compose={<NewTaskButton cycle={cycle} onCompose={onCompose} />}
+          />
+        ) : (
+          <List
+            rows={[]}
+            loading={Math.max(1, Math.min(total, 6))}
+            titles={new Map()}
+            selected={null}
+            onSelect={onSelect}
+            compose={<NewTaskButton cycle={cycle} onCompose={onCompose} />}
+          />
+        )
+      ) : total === 0 ? (
         <div className="v2-empty">
           <p>No tasks yet.</p>
           {editable && (
@@ -353,7 +391,7 @@ function RunControl({
     return (
       <Tip
         title="Stop"
-        text="Stops the jobs that are running. Tasks that weren’t published go back to drafts, to edit."
+        text="Stops the jobs that are running; Run carries them on. Tasks that haven’t started can be edited meanwhile; started ones keep their definition."
       >
         <button className="v2-transport stop" onClick={onStop} aria-label="Stop">
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -399,6 +437,9 @@ function Dot({ status }: { readonly status: Status }) {
 }
 
 function Repos({ task }: { readonly task: Task | undefined }) {
+  if (task === undefined) {
+    return <Skeleton width={64} height={16} />;
+  }
   return (
     <span className="v2-repos">
       {task?.repositories.map((repository) => (
@@ -452,12 +493,15 @@ function NewTaskButton({
 
 function Board({
   rows,
+  loading = 0,
   titles,
   selected,
   onSelect,
   compose,
 }: {
   readonly rows: readonly Row[];
+  /** How many placeholder cards to show while the tasks load. */
+  readonly loading?: number;
   readonly titles: ReadonlyMap<string, string>;
   readonly selected: string | null;
   readonly onSelect: (id: string) => void;
@@ -471,7 +515,7 @@ function Board({
           <section key={column.id} className={`v2-lane ${column.id}`}>
             <header>
               <span>{column.label}</span>
-              <span className="v2-count">{columnTasks.length}</span>
+              <span className="v2-count">{loading > 0 ? '·' : columnTasks.length}</span>
               {column.id === 'planned' && (
                 <>
                   <span className="v2-spacer" />
@@ -524,7 +568,14 @@ function Board({
                   </div>
                 );
               })}
-              {columnTasks.length === 0 && <div className="v2-lane-empty">Nothing here</div>}
+              {loading > 0 &&
+                Array.from(
+                  { length: column.id === 'planned' ? loading : Math.ceil(loading / 3) },
+                  (_, index) => <SkeletonCard key={index} />,
+                )}
+              {loading === 0 && columnTasks.length === 0 && (
+                <div className="v2-lane-empty">Nothing here</div>
+              )}
             </div>
           </section>
         );
@@ -535,12 +586,15 @@ function Board({
 
 function List({
   rows,
+  loading = 0,
   titles,
   selected,
   onSelect,
   compose,
 }: {
   readonly rows: readonly Row[];
+  /** How many placeholder rows to show while the tasks load. */
+  readonly loading?: number;
   readonly titles: ReadonlyMap<string, string>;
   readonly selected: string | null;
   readonly onSelect: (id: string) => void;
@@ -560,7 +614,7 @@ function List({
         </thead>
         {columns.map((column) => {
           const laneRows = columnRows(rows, column.id);
-          if (laneRows.length === 0 && column.id !== 'planned') {
+          if (laneRows.length === 0 && column.id !== 'planned' && loading === 0) {
             return null;
           }
           return (
@@ -568,7 +622,8 @@ function List({
               <tr className="v2-list-group">
                 <td colSpan={5}>
                   <div className="v2-list-group-head">
-                    {column.label} <span className="v2-count">{laneRows.length}</span>
+                    {column.label}{' '}
+                    <span className="v2-count">{loading > 0 ? '·' : laneRows.length}</span>
                     {column.id === 'planned' && (
                       <>
                         <span className="v2-spacer" />
@@ -578,6 +633,24 @@ function List({
                   </div>
                 </td>
               </tr>
+              {loading > 0 &&
+                Array.from({ length: column.id === 'planned' ? loading : 1 }, (_, index) => (
+                  <tr key={`wait-${index}`} className="v2-list-wait">
+                    <td>
+                      <Skeleton width="70%" />
+                    </td>
+                    <td>
+                      <Skeleton width={110} />
+                    </td>
+                    <td>
+                      <Skeleton width={70} />
+                    </td>
+                    <td>
+                      <Skeleton width={90} />
+                    </td>
+                    <td />
+                  </tr>
+                ))}
               {laneRows.map(({ node, task, status }) => (
                 <tr
                   key={node.id}

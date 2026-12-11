@@ -11,7 +11,7 @@ export const lanes: readonly {
   readonly label: string;
   readonly hint: string;
 }[] = [
-  { id: 'attention', label: 'Needs you', hint: 'Reviews, questions and failures' },
+  { id: 'attention', label: 'Needs you', hint: 'Reviews and failures' },
   { id: 'moving', label: 'In progress', hint: 'Agents and AI reviewers at work' },
   { id: 'blocked', label: 'Blocked', hint: 'Waiting for tasks they depend on' },
   { id: 'planned', label: 'Planned', hint: 'Drafts, not started' },
@@ -52,7 +52,7 @@ export function columnOf(stage: Stage): Column {
 }
 
 /** Why a task needs the person. */
-export type Ask = 'review' | 'question' | 'failed' | 'stopped' | 'unfinished';
+export type Ask = 'review' | 'failed' | 'stopped' | 'unfinished';
 
 export type Status = {
   readonly lane: Lane;
@@ -98,9 +98,6 @@ export function statusOf(
   if (stage === 'human_review') {
     return { lane: 'attention', label: 'Ready for your review', tone: 'attention', ask: 'review' };
   }
-  if (stage === 'work') {
-    return { lane: 'attention', label: 'Agent has a question', tone: 'attention', ask: 'question' };
-  }
   return { lane: 'moving', label: movingLabels[stage] ?? 'Queued', tone: 'running' };
 }
 
@@ -130,7 +127,7 @@ const stageOrder: readonly Stage[] = [
 ];
 export const stageIndex = (stage: Stage) => stageOrder.indexOf(stage);
 
-/** The last thing the agent said in a job, e.g. its question or its summary. */
+/** The last thing the agent said in a job, e.g. its summary. */
 export function lastWords(job: Job | undefined): string | null {
   const said = job?.messages.filter((message) => message.role === 'assistant' && message.content);
   return said?.at(-1)?.content ?? null;

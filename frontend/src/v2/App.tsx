@@ -45,8 +45,10 @@ export const messageOf = (error: unknown) =>
  */
 export function App() {
   const [cycles, setCycles] = useState<readonly CycleSummary[]>([]);
+  const [cyclesRead, setCyclesRead] = useState(false);
   const [route, setRoute] = useState<Route>({ page: 'inbox' });
-  const [cycle, setCycle] = useState<Cycle | null>(null);
+  // Every cycle read so far, so going back to one shows it at once while it's read again
+  const [read, setRead] = useState<ReadonlyMap<string, Cycle>>(new Map());
   const [current, setCurrent] = useState<Cycle | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [mode, setMode] = useState<ViewMode>('board');
@@ -66,21 +68,31 @@ export function App() {
   const currentSummary = cycles.find((summary) => isCurrent(summary.state));
   const viewedId = route.page === 'cycle' ? route.id : null;
 
+  const remember = useCallback((cycle: Cycle) => {
+    setRead((previous) => new Map(previous).set(cycle.id, cycle));
+    return cycle;
+  }, []);
+
   const refresh = useCallback(async () => {
     try {
-      const fresh = await listCycles();
+      // The viewed cycle first, alongside the list, so a cycle just opened fills in soonest
+      const [fresh, viewedCycle] = await Promise.all([
+        listCycles(),
+        viewedId !== null ? getCycle(viewedId) : Promise.resolve(null),
+      ]);
       setCycles(fresh);
+      setCyclesRead(true);
+      if (viewedCycle !== null) {
+        remember(viewedCycle);
+      }
       const now = fresh.find((summary) => isCurrent(summary.state));
       if (now !== undefined) {
-        setCurrent(await getCycle(now.id));
-      }
-      if (viewedId !== null) {
-        setCycle(await getCycle(viewedId));
+        setCurrent(remember(now.id === viewedCycle?.id ? viewedCycle : await getCycle(now.id)));
       }
     } catch (error) {
       fail(error);
     }
-  }, [viewedId, fail]);
+  }, [viewedId, fail, remember]);
 
   usePolling(() => void refresh(), 1500, [refresh]);
   useEffect(() => {
@@ -90,9 +102,6 @@ export function App() {
   const navigate = useCallback((next: Route) => {
     setRoute(next);
     setSelected(null);
-    if (next.page !== 'cycle') {
-      setCycle(null);
-    }
   }, []);
 
   const attention = useMemo(
@@ -103,7 +112,8 @@ export function App() {
     [current],
   );
 
-  const viewed = cycle !== null && cycle.id === viewedId ? cycle : null;
+  const viewed = viewedId !== null ? (read.get(viewedId) ?? null) : null;
+  const viewedSummary = cycles.find(({ id }) => id === viewedId);
   const canCompose = viewed !== null && (viewed.state === 'editing' || viewed.state === 'draft');
 
   // Keys: c writes a task, g i opens the inbox, 1-3 switch views, Esc closes
@@ -145,6 +155,7 @@ export function App() {
     <div className="v2">
       <Sidebar
         cycles={cycles}
+        loading={!cyclesRead}
         route={route}
         attention={attention}
         onNavigate={navigate}
@@ -169,12 +180,18 @@ export function App() {
           />
         )}
         {route.page === 'cycle' &&
-          (viewed === null ? (
-            <div className="v2-empty">Loading…</div>
-          ) : (
+          (viewed === null && viewedSummary === undefined ? null : (
             <CycleView
-              cycle={viewed}
-              summary={cycles.find(({ id }) => id === viewed.id)}
+              cycle={
+                viewed ?? {
+                  id: viewedSummary!.id,
+                  number: viewedSummary!.number,
+                  state: viewedSummary!.state,
+                  tasks: [],
+                }
+              }
+              loading={viewed === null}
+              summary={viewedSummary}
               mode={mode}
               selected={selected}
               onMode={setMode}

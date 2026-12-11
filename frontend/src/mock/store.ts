@@ -48,8 +48,6 @@ type MockJob = {
   endedAt: string | null;
   /** Whether it fails once its script is played, to show a failure. */
   fails?: string;
-  /** Whether the agent ended asking a question, submitting nothing, so the task waits for feedback. */
-  asks?: boolean;
 };
 
 /** A task's repository, as the fake changes it. */
@@ -89,7 +87,7 @@ export type Result<T> = { ok: true; value: T } | { ok: false; status: number; er
 const ok = <T>(value: T): Result<T> => ({ ok: true, value });
 const fail = (status: number, error: string): Result<never> => ({ ok: false, status, error });
 
-const storageKey = 'codefarm-mock-v5';
+const storageKey = 'codefarm-mock-v6';
 
 /** How fast fake jobs play: a beat's tick, and how many characters the agent writes in one. */
 export const tickMs = 600;
@@ -358,9 +356,6 @@ function onDone(state: State, task: MockTask, job: MockJob) {
   }
   switch (job.kind) {
     case 'work':
-      if (job.asks === true) {
-        return;
-      }
       if (job.trigger === 'question') {
         task.stage = 'human_review';
         return;
@@ -680,18 +675,8 @@ function samples(): State {
       { aiReview: true },
     ),
   );
+  // Its agent is at work, alongside the CSV export's
   startWork(passkeys, passkeys.description);
-  const asking = latest(passkeys)!;
-  asking.asks = true;
-  asking.script = [
-    ...asking.script.slice(0, 4),
-    {
-      kind: 'say',
-      content:
-        'Before I go on, one question: should passkeys replace the "remember me" cookie, or live next to it? Replacing it signs everyone out once; keeping both means two ways to stay signed in. I\u2019d replace it, but it\u2019s your call.',
-    },
-  ];
-  finish(asking, passkeys);
 
   // A draft of the next cycle
   const draft: MockCycle = { id: id(), number: 3, state: 'draft', tasks: [] };
@@ -865,6 +850,12 @@ export function runCycle(cycleId: string): Result<void> {
     }
   }
   startReady(state, cycle);
+  // Carries on with what stopping the cycle interrupted
+  for (const task of cycle.tasks) {
+    if (latest(state.tasks[task]!)?.state === 'cancelled') {
+      retry(task);
+    }
+  }
   return saved(undefined);
 }
 
@@ -885,7 +876,8 @@ export function stopCycle(cycleId: string): Result<void> {
       job.step = null;
       job.partial = null;
     }
-    if (task.stage !== 'published') {
+    // Only tasks that never started can be redefined; started ones keep where they got to
+    if (task.stage === 'waiting') {
       task.stage = 'draft';
     }
   }

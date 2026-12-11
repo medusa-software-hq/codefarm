@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { type CycleSummary, isCurrent } from '../api.ts';
 import type { Route } from './App.tsx';
 import { cycleStateLabels } from './model.ts';
+import { Skeleton } from './Skeleton.tsx';
 
 /**
  * Navigation that scales with the number of cycles: the inbox first, the current cycle, the ones
@@ -9,12 +10,15 @@ import { cycleStateLabels } from './model.ts';
  */
 export function Sidebar({
   cycles,
+  loading,
   route,
   attention,
   onNavigate,
   onNewDraft,
 }: {
   readonly cycles: readonly CycleSummary[];
+  /** Whether the cycles are still being read for the first time. */
+  readonly loading: boolean;
   readonly route: Route;
   readonly attention: number;
   readonly onNavigate: (route: Route) => void;
@@ -65,7 +69,14 @@ export function Sidebar({
 
       <div className="v2-nav-section">
         <div className="v2-nav-heading">Now</div>
-        {current !== undefined && item(current, true)}
+        {loading ? (
+          <div className="v2-nav-wait">
+            <Skeleton width="60%" height={14} />
+            <Skeleton height={4} />
+          </div>
+        ) : (
+          current !== undefined && item(current, true)
+        )}
       </div>
 
       <div className="v2-nav-section">
@@ -75,7 +86,11 @@ export function Sidebar({
             +
           </button>
         </div>
-        {planned.length === 0 ? (
+        {loading ? (
+          <div className="v2-nav-wait">
+            <Skeleton width="45%" height={14} />
+          </div>
+        ) : planned.length === 0 ? (
           <div className="v2-nav-hint">Plan the next cycle while this one runs.</div>
         ) : (
           planned.map((cycle) => item(cycle))

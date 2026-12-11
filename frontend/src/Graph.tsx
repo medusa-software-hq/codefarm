@@ -15,7 +15,7 @@ import {
   useNodesState,
   useReactFlow,
 } from '@xyflow/react';
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { type Cycle, isEditable } from './api.ts';
 import { taskStatus } from './status.ts';
 
@@ -122,9 +122,11 @@ export function Graph(props: GraphProps) {
 function Flow({ cycle, selectedId, panelOpen, onSelect, onConnect, onDisconnect }: GraphProps) {
   const editable = isEditable(cycle.state);
   const laidOut = useMemo(() => layout(cycle), [cycle]);
-  const [nodes, setNodes, onNodesChange] = useNodesState<TaskFlowNode>([]);
-  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
+  // Starts with the laid-out graph, so the first paint is already fitted, not in a corner
+  const [nodes, setNodes, onNodesChange] = useNodesState<TaskFlowNode>(laidOut.nodes);
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(laidOut.edges);
   const { fitView } = useReactFlow();
+  const [fitted, setFitted] = useState(false);
 
   useEffect(() => {
     setNodes(laidOut.nodes.map((node) => ({ ...node, selected: node.id === selectedId })));
@@ -142,8 +144,15 @@ function Flow({ cycle, selectedId, panelOpen, onSelect, onConnect, onDisconnect 
   const shape = cycle.tasks.map((task) => task.id).join();
   useEffect(() => {
     // Once the flow has measured its new size
-    const timer = setTimeout(() => void fitView({ padding: 0.2, maxZoom: 1 }), fitDelay);
+    const timer = setTimeout(
+      () =>
+        void fitView({ padding: 0.2, maxZoom: 1, duration: fitted ? 200 : 0 }).then(() =>
+          setFitted(true),
+        ),
+      fitDelay,
+    );
     return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shape, panelOpen, fitView]);
 
   return (
@@ -166,6 +175,10 @@ function Flow({ cycle, selectedId, panelOpen, onSelect, onConnect, onDisconnect 
       edgesFocusable={editable}
       deleteKeyCode={editable ? ['Backspace', 'Delete'] : null}
       minZoom={0.25}
+      fitView
+      fitViewOptions={{ padding: 0.2, maxZoom: 1 }}
+      // Hidden until fitted, so it never shows at the wrong place and then jumps
+      style={{ opacity: fitted ? 1 : 0, transition: 'opacity 120ms' }}
     >
       <Background />
       <Controls showInteractive={false} />
