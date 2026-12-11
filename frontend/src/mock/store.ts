@@ -12,8 +12,8 @@ import type {
   Task,
   TaskForm,
   TaskLink,
+  JobTrigger,
 } from '../api.ts';
-import type { JobTrigger } from '../api.ts';
 import {
   type Beat,
   type Effect,
@@ -237,7 +237,8 @@ function applyEffect(task: MockTask, effect: Effect): string {
     repository.checks = 'running';
     const short = repository.headSha.slice(0, 7);
     if (repository.number == null) {
-      repository.number = pullRequestCount += 1;
+      pullRequestCount += 1;
+      repository.number = pullRequestCount;
       repository.pullRequestUrl = `https://github.com/${repository.name}/pull/${repository.number}`;
       repository.draft = true;
       repository.title = task.title;
@@ -578,7 +579,7 @@ function samples(): State {
         "import { space } from '@acme/design-system';",
         '',
         'const Section = styled.section`',
-        '  padding: ${space[8]};',
+        '  padding: $' + '{space[8]};',
         '`;',
         '```',
       ].join('\n'),

@@ -443,7 +443,7 @@ function Repos({ task }: { readonly task: Task | undefined }) {
   }
   return (
     <span className="v2-repos">
-      {task?.repositories.map((repository) => (
+      {task.repositories.map((repository) => (
         <span key={repository.name} className="v2-repo" title={repository.name}>
           {shortName(repository.name)}
         </span>
