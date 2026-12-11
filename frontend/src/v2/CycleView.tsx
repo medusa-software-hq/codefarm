@@ -13,6 +13,7 @@ import {
 import { Graph } from '../Graph.tsx';
 import type { Route } from './App.tsx';
 import { type Lane, type Status, cycleStateLabels, lanes, shortName, statusOf } from './model.ts';
+import { Popover, Tip } from './Tip.tsx';
 
 export type ViewMode = 'board' | 'list' | 'graph';
 
@@ -134,8 +135,16 @@ export function CycleView({
     <div className="v2-cycle">
       <header className="v2-cycle-header">
         <div className="v2-cycle-title">
+          <RunControl
+            cycle={cycle}
+            total={total}
+            onRun={() => void act(() => runCycle(cycle.id))}
+            onStop={() => void act(() => stopCycle(cycle.id))}
+          />
           <h1>Cycle {cycle.number}</h1>
-          <span className={`v2-chip ${cycle.state}`}>{cycleStateLabels[cycle.state]}</span>
+          <Tip title={stateTips[cycle.state].title} text={stateTips[cycle.state].text}>
+            <span className={`v2-chip ${cycle.state}`}>{cycleStateLabels[cycle.state]}</span>
+          </Tip>
           {total > 0 && (
             <span className="v2-cycle-progress">
               <span className="v2-progress wide">
@@ -146,27 +155,39 @@ export function CycleView({
           )}
         </div>
         <div className="v2-cycle-actions">
-          {cycle.state === 'editing' && (
-            <button
-              className="primary"
-              disabled={total === 0}
-              title={
-                total === 0 ? 'Add a task first' : 'Start agents on tasks with no dependencies'
+          {(cycle.state === 'editing' || cycle.state === 'done') && (
+            <Popover
+              open={confirmNext}
+              onClose={() => setConfirmNext(false)}
+              anchor={
+                <Tip
+                  align="end"
+                  title="Close cycle"
+                  text={`Cycle ${cycle.number} becomes history, and the next one becomes current.`}
+                >
+                  <button
+                    className={cycle.state === 'done' ? 'primary' : ''}
+                    onClick={() =>
+                      unfinished > 0
+                        ? setConfirmNext(true)
+                        : void act(async () => onNavigate({ page: 'cycle', id: await nextCycle() }))
+                    }
+                  >
+                    Close cycle
+                  </button>
+                </Tip>
               }
-              onClick={() => void act(() => runCycle(cycle.id))}
             >
-              ▶ Run cycle
-            </button>
-          )}
-          {cycle.state === 'running' && (
-            <button onClick={() => void act(() => stopCycle(cycle.id))}>■ Stop</button>
-          )}
-          {(cycle.state === 'editing' || cycle.state === 'done') &&
-            (confirmNext && unfinished > 0 ? (
-              <span className="v2-confirm">
-                {unfinished} unfinished task{unfinished === 1 ? '' : 's'} will stay behind.
+              <span className="v2-popover-title">Close cycle {cycle.number}?</span>
+              <span className="v2-popover-text">
+                {unfinished} task{unfinished === 1 ? ' isn’t' : 's aren’t'} published. Closing
+                leaves {unfinished === 1 ? 'it' : 'them'} behind as unfinished, in history. The next
+                cycle becomes current.
+              </span>
+              <span className="v2-popover-actions">
+                <button onClick={() => setConfirmNext(false)}>Cancel</button>
                 <button
-                  className="danger"
+                  className="danger-solid"
                   onClick={() =>
                     void act(async () => {
                       setConfirmNext(false);
@@ -174,22 +195,11 @@ export function CycleView({
                     })
                   }
                 >
-                  Start next anyway
+                  Close anyway
                 </button>
-                <button onClick={() => setConfirmNext(false)}>Cancel</button>
               </span>
-            ) : (
-              <button
-                className={cycle.state === 'done' ? 'primary' : ''}
-                onClick={() =>
-                  unfinished > 0
-                    ? setConfirmNext(true)
-                    : void act(async () => onNavigate({ page: 'cycle', id: await nextCycle() }))
-                }
-              >
-                Start next cycle →
-              </button>
-            ))}
+            </Popover>
+          )}
           {cycle.state === 'draft' && (
             <button
               className="danger"
@@ -206,28 +216,14 @@ export function CycleView({
         </div>
       </header>
 
-      {cycle.state === 'past' && (
-        <div className="v2-banner">
-          This cycle is over; it's kept as it was when the next one started.
-        </div>
-      )}
-      {cycle.state === 'draft' && (
-        <div className="v2-banner">
-          A plan for later. It becomes current when you start the next cycle.
-        </div>
-      )}
-
       <div className="v2-toolbar">
         <div className="v2-segmented" role="tablist">
-          {(['board', 'list', 'graph'] as const).map((value, index) => (
-            <button
-              key={value}
-              className={mode === value ? 'active' : ''}
-              onClick={() => onMode(value)}
-              title={`${value} (${index + 1})`}
-            >
-              {value[0]!.toUpperCase() + value.slice(1)}
-            </button>
+          {(['graph', 'board', 'list'] as const).map((value, index) => (
+            <Tip key={value} up={false} text={`${viewTips[value]} · press ${index + 1}`}>
+              <button className={mode === value ? 'active' : ''} onClick={() => onMode(value)}>
+                {value[0]!.toUpperCase() + value.slice(1)}
+              </button>
+            </Tip>
           ))}
         </div>
         <input
@@ -287,6 +283,89 @@ export function CycleView({
         </div>
       )}
     </div>
+  );
+}
+
+const stateTips: Record<Cycle['state'], { title: string; text: string }> = {
+  editing: {
+    title: 'Planning',
+    text: 'The current cycle, not running: add, change and connect tasks, then run it.',
+  },
+  running: {
+    title: 'Running',
+    text: 'Agents work on tasks as their dependencies are published. The graph is frozen until you stop it.',
+  },
+  done: {
+    title: 'Done',
+    text: 'Every task is published. Close the cycle to move on to the next.',
+  },
+  draft: {
+    title: 'Draft',
+    text: 'A plan for later: it becomes current once the cycle before it is closed.',
+  },
+  past: {
+    title: 'History',
+    text: 'Closed: kept as it was, with any task that wasn’t published left unfinished.',
+  },
+};
+
+const viewTips = {
+  graph: 'Tasks and their dependencies',
+  board: 'Grouped by what they need',
+  list: 'Dense, grouped the same way',
+} as const;
+
+/**
+ * Runs or stops the current cycle: one round button, as a media player's play and stop, of a fixed
+ * size so switching doesn't move anything.
+ */
+function RunControl({
+  cycle,
+  total,
+  onRun,
+  onStop,
+}: {
+  readonly cycle: Cycle;
+  readonly total: number;
+  readonly onRun: () => void;
+  readonly onStop: () => void;
+}) {
+  if (cycle.state === 'running') {
+    return (
+      <Tip
+        title="Stop"
+        text="Stops the jobs that are running. Tasks that weren’t published go back to drafts, to edit."
+      >
+        <button className="v2-transport stop" onClick={onStop} aria-label="Stop">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="7" y="7" width="10" height="10" rx="1.5" />
+          </svg>
+        </button>
+      </Tip>
+    );
+  }
+  const canRun = cycle.state === 'editing' && total > 0;
+  return (
+    <Tip
+      title="Run"
+      text={
+        cycle.state === 'editing'
+          ? total === 0
+            ? 'Add a task first.'
+            : 'Starts agents on the tasks that depend on nothing unpublished; the rest follow as their dependencies are published.'
+          : cycle.state === 'done'
+            ? 'Every task is published: nothing left to run.'
+            : cycle.state === 'draft'
+              ? 'Only the current cycle runs. This one becomes current once the one before is closed.'
+              : 'This cycle is closed.'
+      }
+    >
+      <button className="v2-transport run" onClick={onRun} disabled={!canRun} aria-label="Run">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M9 6.5v11a1 1 0 0 0 1.5.86l8.6-5.5a1 1 0 0 0 0-1.72l-8.6-5.5A1 1 0 0 0 9 6.5z" />
+        </svg>
+      </button>
+    </Tip>
   );
 }
 

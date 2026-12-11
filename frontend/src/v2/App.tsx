@@ -127,7 +127,7 @@ export function App() {
       } else if (event.key === '.' && currentSummary !== undefined) {
         navigate({ page: 'cycle', id: currentSummary.id });
       } else if (route.page === 'cycle' && ['1', '2', '3'].includes(event.key)) {
-        setMode((['board', 'list', 'graph'] as const)[Number(event.key) - 1]!);
+        setMode((['graph', 'board', 'list'] as const)[Number(event.key) - 1]!);
       }
     };
     window.addEventListener('keydown', onKey);
