@@ -1130,10 +1130,10 @@ function Definition({
   const long = task.description.length > 900;
   return (
     <div className="v2-tab-body">
-      <div className={`v2-definition-bar${editable ? '' : ' frozen'}`}>
+      <div className={`v2-definition-bar ${editable ? 'draft' : 'frozen'}`}>
         {editable ? (
           <>
-            <span className="v2-muted">A draft: it can change until the cycle runs.</span>
+            <span>✎ A draft: it can change until the cycle runs.</span>
             <button className="primary" onClick={onEdit}>
               Edit
             </button>

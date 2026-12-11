@@ -12,7 +12,15 @@ import {
 } from '../api.ts';
 import { Graph } from '../Graph.tsx';
 import type { Route } from './App.tsx';
-import { type Lane, type Status, cycleStateLabels, lanes, shortName, statusOf } from './model.ts';
+import {
+  type Column,
+  type Status,
+  columnOf,
+  columns,
+  cycleStateLabels,
+  shortName,
+  statusOf,
+} from './model.ts';
 import { Popover, Tip } from './Tip.tsx';
 
 export type ViewMode = 'board' | 'list' | 'graph';
@@ -143,7 +151,9 @@ export function CycleView({
           />
           <h1>Cycle {cycle.number}</h1>
           <Tip title={stateTips[cycle.state].title} text={stateTips[cycle.state].text}>
-            <span className={`v2-chip ${cycle.state}`}>{cycleStateLabels[cycle.state]}</span>
+            <span className={`v2-chip v2-state-chip ${cycle.state}`}>
+              {cycleStateLabels[cycle.state]}
+            </span>
           </Tip>
           {total > 0 && (
             <span className="v2-cycle-progress">
@@ -232,12 +242,6 @@ export function CycleView({
           value={filter}
           onChange={(event) => setFilter(event.target.value)}
         />
-        <div className="v2-spacer" />
-        {editable && (
-          <button className="primary" onClick={onCompose} title="New task (c)">
-            + New task
-          </button>
-        )}
       </div>
 
       {total === 0 ? (
@@ -250,11 +254,26 @@ export function CycleView({
           )}
         </div>
       ) : mode === 'board' ? (
-        <Board rows={rows} titles={titles} selected={selected} onSelect={onSelect} />
+        <Board
+          rows={rows}
+          titles={titles}
+          selected={selected}
+          onSelect={onSelect}
+          compose={<NewTaskButton cycle={cycle} onCompose={onCompose} />}
+        />
       ) : mode === 'list' ? (
-        <List rows={rows} titles={titles} selected={selected} onSelect={onSelect} />
+        <List
+          rows={rows}
+          titles={titles}
+          selected={selected}
+          onSelect={onSelect}
+          compose={<NewTaskButton cycle={cycle} onCompose={onCompose} />}
+        />
       ) : (
         <div className="v2-graph">
+          <div className="v2-graph-float">
+            <NewTaskButton cycle={cycle} onCompose={onCompose} floating />
+          </div>
           <Graph
             cycle={cycle}
             selectedId={selected}
@@ -391,60 +410,121 @@ function Repos({ task }: { readonly task: Task | undefined }) {
   );
 }
 
+/** Puts the tasks that need the person first, and the reviews that are theirs above the AI's. */
+function columnRows(rows: readonly Row[], column: Column): readonly Row[] {
+  const rank = ({ node, status }: Row) =>
+    (node.stage === 'human_review' ? 0 : 2) + (status.lane === 'attention' ? 0 : 1);
+  return rows
+    .filter((row) => columnOf(row.node.stage) === column)
+    .sort((a, b) => rank(a) - rank(b));
+}
+
+const composeTips: Record<Cycle['state'], string> = {
+  editing: 'Describe a new task · press c',
+  draft: 'Describe a new task · press c',
+  running: 'Stop the cycle to add tasks',
+  done: 'Close the cycle and plan tasks in the next one',
+  past: 'A past cycle: plan new tasks in the current or next one',
+};
+
+function NewTaskButton({
+  cycle,
+  onCompose,
+  floating = false,
+}: {
+  readonly cycle: Cycle;
+  readonly onCompose: () => void;
+  readonly floating?: boolean;
+}) {
+  const editable = cycle.state === 'editing' || cycle.state === 'draft';
+  return (
+    <Tip text={composeTips[cycle.state]} up={!floating} align="end">
+      <button
+        className={`v2-new-task${floating ? ' floating' : ''}`}
+        disabled={!editable}
+        onClick={onCompose}
+      >
+        + New task
+      </button>
+    </Tip>
+  );
+}
+
 function Board({
   rows,
   titles,
   selected,
   onSelect,
+  compose,
 }: {
   readonly rows: readonly Row[];
   readonly titles: ReadonlyMap<string, string>;
   readonly selected: string | null;
   readonly onSelect: (id: string) => void;
+  readonly compose: React.ReactNode;
 }) {
-  const byLane = (lane: Lane) => rows.filter((row) => row.status.lane === lane);
-  const shown = lanes.filter(
-    ({ id }) => byLane(id).length > 0 || id === 'attention' || id === 'moving',
-  );
   return (
     <div className="v2-board">
-      {shown.map((lane) => {
-        const laneRows = byLane(lane.id);
+      {columns.map((column) => {
+        const columnTasks = columnRows(rows, column.id);
         return (
-          <section key={lane.id} className={`v2-lane ${lane.id}`}>
+          <section key={column.id} className={`v2-lane ${column.id}`}>
             <header>
-              <span>{lane.label}</span>
-              <span className="v2-count">{laneRows.length}</span>
+              <span>{column.label}</span>
+              <span className="v2-count">{columnTasks.length}</span>
+              {column.id === 'planned' && (
+                <>
+                  <span className="v2-spacer" />
+                  {compose}
+                </>
+              )}
             </header>
-            <div className="v2-lane-hint">{lane.hint}</div>
+            <div className="v2-lane-hint">{column.hint}</div>
             <div className="v2-lane-cards">
-              {laneRows.map(({ node, task, status }) => (
-                <button
-                  key={node.id}
-                  className={`v2-card${selected === node.id ? ' selected' : ''}`}
-                  onClick={() => onSelect(node.id)}
-                >
-                  <div className="v2-card-title">{node.title}</div>
-                  <div className={`v2-card-status ${status.tone}`}>
-                    <Dot status={status} />
-                    {status.label}
+              {columnTasks.map(({ node, task, status }, index) => {
+                const yours = node.stage === 'human_review';
+                const firstOther =
+                  column.id === 'reviewing' &&
+                  !yours &&
+                  index > 0 &&
+                  columnTasks[index - 1]!.node.stage === 'human_review';
+                return (
+                  <div key={node.id} className="v2-card-slot">
+                    {column.id === 'reviewing' && yours && index === 0 && (
+                      <div className="v2-lane-sub you">In your review</div>
+                    )}
+                    {(firstOther || (column.id === 'reviewing' && !yours && index === 0)) && (
+                      <div className="v2-lane-sub">With the AI reviewer</div>
+                    )}
+                    <button
+                      className={`v2-card${selected === node.id ? ' selected' : ''}${
+                        status.lane === 'attention' ? ' attention' : ''
+                      }`}
+                      onClick={() => onSelect(node.id)}
+                    >
+                      <div className="v2-card-title">{node.title}</div>
+                      <div className={`v2-card-status ${status.tone}`}>
+                        <Dot status={status} />
+                        {status.label}
+                      </div>
+                      {status.lane === 'moving' && liveLine(task) !== null && (
+                        <div className="v2-card-live">{liveLine(task)}</div>
+                      )}
+                      {status.lane === 'blocked' && (
+                        <div className="v2-card-after">
+                          after{' '}
+                          {node.dependsOn
+                            .map((id) => titles.get(id))
+                            .filter(Boolean)
+                            .join(', ')}
+                        </div>
+                      )}
+                      <Repos task={task} />
+                    </button>
                   </div>
-                  {status.lane === 'moving' && liveLine(task) !== null && (
-                    <div className="v2-card-live">{liveLine(task)}</div>
-                  )}
-                  {status.lane === 'blocked' && (
-                    <div className="v2-card-after">
-                      after{' '}
-                      {node.dependsOn
-                        .map((id) => titles.get(id))
-                        .filter(Boolean)
-                        .join(', ')}
-                    </div>
-                  )}
-                  <Repos task={task} />
-                </button>
-              ))}
-              {laneRows.length === 0 && <div className="v2-lane-empty">Nothing here</div>}
+                );
+              })}
+              {columnTasks.length === 0 && <div className="v2-lane-empty">Nothing here</div>}
             </div>
           </section>
         );
@@ -458,11 +538,13 @@ function List({
   titles,
   selected,
   onSelect,
+  compose,
 }: {
   readonly rows: readonly Row[];
   readonly titles: ReadonlyMap<string, string>;
   readonly selected: string | null;
   readonly onSelect: (id: string) => void;
+  readonly compose: React.ReactNode;
 }) {
   return (
     <div className="v2-list">
@@ -476,16 +558,24 @@ function List({
             <th>Now</th>
           </tr>
         </thead>
-        {lanes.map((lane) => {
-          const laneRows = rows.filter((row) => row.status.lane === lane.id);
-          if (laneRows.length === 0) {
+        {columns.map((column) => {
+          const laneRows = columnRows(rows, column.id);
+          if (laneRows.length === 0 && column.id !== 'planned') {
             return null;
           }
           return (
-            <tbody key={lane.id}>
+            <tbody key={column.id}>
               <tr className="v2-list-group">
                 <td colSpan={5}>
-                  {lane.label} <span className="v2-count">{laneRows.length}</span>
+                  <div className="v2-list-group-head">
+                    {column.label} <span className="v2-count">{laneRows.length}</span>
+                    {column.id === 'planned' && (
+                      <>
+                        <span className="v2-spacer" />
+                        {compose}
+                      </>
+                    )}
+                  </div>
                 </td>
               </tr>
               {laneRows.map(({ node, task, status }) => (

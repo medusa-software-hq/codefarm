@@ -102,7 +102,9 @@
   white-space: pre-wrap;
 }
 .v2 kbd {
-  font: 11px ui-monospace, monospace;
+  font:
+    11px ui-monospace,
+    monospace;
   border: 1px solid var(--line);
   border-bottom-width: 2px;
   border-radius: 4px;
@@ -427,7 +429,9 @@
 }
 .v2-card-live,
 .v2-list-live {
-  font: 12px ui-monospace, monospace;
+  font:
+    12px ui-monospace,
+    monospace;
   color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
@@ -476,7 +480,9 @@
   flex-wrap: wrap;
 }
 .v2-repo {
-  font: 11px ui-monospace, monospace;
+  font:
+    11px ui-monospace,
+    monospace;
   background: #f1f0ec;
   border-radius: 4px;
   padding: 1px 6px;
@@ -633,7 +639,9 @@
   margin-top: 12px;
 }
 .v2-live {
-  font: 12px ui-monospace, monospace;
+  font:
+    12px ui-monospace,
+    monospace;
   color: var(--muted);
 }
 .v2-error {
@@ -1036,11 +1044,21 @@
   gap: 12px;
   font-size: 13px;
 }
-.v2-definition-bar.frozen {
+.v2-definition-bar.frozen,
+.v2-definition-bar.draft {
   color: var(--muted);
   background: #f6f6f4;
   border-radius: 6px;
   padding: 8px 10px;
+  min-height: 46px;
+  box-sizing: border-box;
+}
+.v2-definition-bar.draft {
+  color: var(--text, inherit);
+  background: var(--accent-soft);
+}
+.v2-definition-bar.draft button {
+  padding: 4px 12px;
 }
 .v2-props {
   display: grid;
@@ -1165,7 +1183,9 @@
   margin: 2px 0;
 }
 .v2-md code {
-  font: 12px ui-monospace, monospace;
+  font:
+    12px ui-monospace,
+    monospace;
   background: #f1f0ec;
   border-radius: 4px;
   padding: 1px 4px;
@@ -1220,7 +1240,9 @@
   font-size: 12px;
 }
 .v2-mono {
-  font: 13px/1.5 ui-monospace, monospace !important;
+  font:
+    13px/1.5 ui-monospace,
+    monospace !important;
   resize: vertical;
 }
 .v2-md-preview {
@@ -1344,11 +1366,7 @@
   background: var(--done);
 }
 .v2-timeline button.running .v2-timeline-bar {
-  background: repeating-linear-gradient(
-    -45deg,
-    var(--running) 0 6px,
-    #6f97f5 6px 12px
-  );
+  background: repeating-linear-gradient(-45deg, var(--running) 0 6px, #6f97f5 6px 12px);
   background-size: 34px 100%;
   animation: v2-stripes 1s linear infinite;
 }
@@ -1637,7 +1655,9 @@
   white-space: pre-wrap;
 }
 .v2-sha {
-  font: 11px ui-monospace, monospace;
+  font:
+    11px ui-monospace,
+    monospace;
   color: var(--muted);
   background: #f1f0ec;
   border-radius: 4px;
@@ -1903,4 +1923,83 @@
   background: var(--failed);
   border-color: var(--failed);
   color: white;
+}
+
+/* Iteration 6: chronological board and New task entry points */
+.v2-board {
+  grid-template-columns: repeat(4, minmax(240px, 1fr));
+  grid-auto-flow: row;
+}
+.v2-lane > header {
+  min-height: 30px;
+}
+.v2-lane > header .v2-spacer,
+.v2-list-group-head .v2-spacer {
+  flex: 1;
+}
+.v2-card-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.v2-lane-sub {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  margin-top: 4px;
+}
+.v2-lane-sub.you {
+  color: var(--attention);
+  margin-top: 0;
+}
+.v2 .v2-card.attention {
+  border-color: var(--attention);
+  box-shadow:
+    0 0 0 1px var(--attention),
+    0 1px 2px rgb(0 0 0 / 0.04);
+}
+.v2 .v2-new-task {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: white;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.v2 .v2-new-task:disabled {
+  background: transparent;
+  border: 1px dashed var(--line);
+  color: var(--muted);
+  cursor: not-allowed;
+}
+.v2 .v2-new-task.floating {
+  font-size: 14px;
+  padding: 9px 18px;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.15);
+}
+.v2 .v2-new-task.floating:disabled {
+  background: white;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.08);
+}
+.v2-graph-float {
+  position: absolute;
+  top: 14px;
+  right: 18px;
+  z-index: 5;
+}
+.v2-list-group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.v2 .v2-state-chip {
+  display: inline-flex;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 84px;
 }

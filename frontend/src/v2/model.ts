@@ -18,6 +18,39 @@ export const lanes: readonly {
   { id: 'done', label: 'Published', hint: 'Pull requests opened' },
 ];
 
+/** The board's columns, in the order a task moves through them. */
+export type Column = 'planned' | 'progress' | 'reviewing' | 'published';
+
+export const columns: readonly {
+  readonly id: Column;
+  readonly label: string;
+  readonly hint: string;
+}[] = [
+  { id: 'planned', label: 'Planned', hint: 'Drafts, and tasks waiting for others' },
+  {
+    id: 'progress',
+    label: 'In progress',
+    hint: 'The agent implements, opens drafts, waits for CI',
+  },
+  { id: 'reviewing', label: 'In review', hint: 'AI review, then yours' },
+  { id: 'published', label: 'Published', hint: 'Pull requests ready for review' },
+];
+
+export function columnOf(stage: Stage): Column {
+  switch (stage) {
+    case 'draft':
+    case 'waiting':
+      return 'planned';
+    case 'work':
+      return 'progress';
+    case 'ai_review':
+    case 'human_review':
+      return 'reviewing';
+    default:
+      return 'published';
+  }
+}
+
 /** Why a task needs the person. */
 export type Ask = 'review' | 'question' | 'failed' | 'stopped' | 'unfinished';
 
