@@ -14,24 +14,171 @@ import {
 } from '../api.ts';
 import { liveLine } from './CycleView.tsx';
 import { Markdown } from './Markdown.tsx';
-import {
-  lastWords,
-  pipelineOf,
-  shortName,
-  stageIndex,
-  statusOf,
-  taskStatus,
-  verdictOf,
-} from './model.ts';
+import { lastWords, shortName, statusOf, taskStatus, verdictOf } from './model.ts';
 import { TaskDialog } from './NewTask.tsx';
 
 type Tab = 'definition' | 'run';
+type SectionId = 'work' | 'ai' | 'you' | 'publish';
+
+/** A round of the AI's review: its review, and the agent's work on what it asked for. */
+type AiRound = { readonly review: Job; readonly responses: Job[] };
 
 /**
- * A task beside its cycle. What needs the person comes first, above everything: approving its
- * work, answering its agent, or trying again. Then two tabs: its definition, read-only and frozen
- * once it has started, edited in the task dialog while it's a draft; and its run, with its pull
- * requests and a tab for each of its jobs.
+ * A round of the person's review: what was submitted to them, and then either what they asked
+ * for and the agent's work on it, their approval, or nothing yet.
+ */
+type HumanRound = {
+  readonly submitted: Job | undefined;
+  readonly feedback?: Job;
+  readonly responses: Job[];
+  readonly approved?: Job;
+};
+
+/** A task's jobs, sorted into the timeline's sections by what started each. */
+type Timeline = {
+  readonly initial: Job[];
+  readonly ai: AiRound[];
+  readonly you: HumanRound[];
+  readonly publish: Job[];
+};
+
+function timelineOf(task: Task): Timeline {
+  const timeline: { initial: Job[]; ai: AiRound[]; you: HumanRound[]; publish: Job[] } = {
+    initial: [],
+    ai: [],
+    you: [],
+    publish: [],
+  };
+  let bucket = timeline.initial;
+  let lastWork: Job | undefined;
+  for (const job of task.jobs) {
+    if (job.kind === 'review') {
+      const round = { review: job, responses: [] };
+      timeline.ai.push(round);
+      bucket = round.responses;
+    } else if (job.kind === 'publish') {
+      if (job.trigger === 'approved' && timeline.publish.length === 0) {
+        timeline.you.push({ submitted: lastWork, responses: [], approved: job });
+      }
+      timeline.publish.push(job);
+    } else if (job.trigger === 'human_review') {
+      const round = { submitted: lastWork, feedback: job, responses: [job] };
+      timeline.you.push(round);
+      bucket = round.responses;
+      lastWork = job;
+    } else {
+      bucket.push(job);
+      lastWork = job;
+    }
+  }
+  if (task.stage === 'human_review') {
+    timeline.you.push({ submitted: lastWork, responses: [] });
+  }
+  return timeline;
+}
+
+const isLive = (job: Job | undefined) => job?.state === 'running' || job?.state === 'queued';
+
+type Tone = 'done' | 'running' | 'attention' | 'failed' | 'later';
+
+const toneOfJobs = (jobs: readonly Job[]): Tone => {
+  const last = jobs.at(-1);
+  if (last === undefined) {
+    return 'later';
+  }
+  if (isLive(last)) {
+    return 'running';
+  }
+  if (last.state === 'failed') {
+    return 'failed';
+  }
+  if (last.state === 'cancelled') {
+    return 'attention';
+  }
+  return 'done';
+};
+
+/** Each section of the timeline, how it stands, and how many rounds it had. */
+function sectionsOf(task: Task, timeline: Timeline, cycle: Cycle) {
+  const status = taskStatus(task, cycle.state);
+  const lastJob = task.jobs.at(-1);
+  const inInitial = timeline.ai.length === 0 && timeline.you.length === 0;
+  const sections: { id: SectionId; label: string; tone: Tone; rounds?: number }[] = [];
+
+  let work = toneOfJobs(timeline.initial);
+  if (status.ask === 'question' && inInitial) {
+    work = 'attention';
+  }
+  sections.push({ id: 'work', label: 'Initial work', tone: work });
+
+  if (task.aiReview) {
+    const round = timeline.ai.at(-1);
+    let tone: Tone = 'later';
+    if (round !== undefined) {
+      if (isLive(round.review)) {
+        tone = 'running';
+      } else if (round.review.state === 'failed') {
+        tone = 'failed';
+      } else if (round.responses.length > 0 && round.responses.at(-1) === lastJob) {
+        tone = toneOfJobs(round.responses);
+      } else {
+        tone = 'done';
+      }
+    }
+    sections.push({ id: 'ai', label: 'AI review', tone, rounds: timeline.ai.length });
+  }
+
+  if (task.humanReview) {
+    const round = timeline.you.at(-1);
+    let tone: Tone = 'later';
+    if (round !== undefined) {
+      if (round.approved !== undefined) {
+        tone = 'done';
+      } else if (round.feedback === undefined) {
+        tone = 'attention';
+      } else {
+        tone = round.responses.at(-1) === lastJob ? toneOfJobs(round.responses) : 'done';
+      }
+    }
+    sections.push({ id: 'you', label: 'Your review', tone, rounds: timeline.you.length });
+  }
+
+  sections.push({
+    id: 'publish',
+    label: 'Publish',
+    tone: task.stage === 'published' ? 'done' : toneOfJobs(timeline.publish),
+  });
+  return sections;
+}
+
+/** The section of the timeline the task is at now. */
+function currentSection(task: Task, timeline: Timeline): SectionId {
+  if (task.stage === 'publish' || task.stage === 'published') {
+    return 'publish';
+  }
+  if (task.stage === 'human_review') {
+    return 'you';
+  }
+  if (task.stage === 'ai_review') {
+    return 'ai';
+  }
+  const last = task.jobs.at(-1);
+  if (last?.trigger === 'ai_review') {
+    return 'ai';
+  }
+  if (last?.trigger === 'human_review' || timeline.you.length > 0) {
+    return 'you';
+  }
+  return 'work';
+}
+
+const time = (iso: string | null | undefined) =>
+  iso ? new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '';
+
+/**
+ * A task beside its cycle: its title and pull requests, then its definition, read-only, or its
+ * run, a timeline whose sections are tabs: the initial work, each round of the AI's review and of
+ * the person's, and publishing.
  */
 export function TaskPanel({
   id,
@@ -52,6 +199,7 @@ export function TaskPanel({
 }) {
   const [task, setTask] = useState<Task | null>(null);
   const [tab, setTab] = useState<Tab | null>(null);
+  const [section, setSection] = useState<SectionId | null>(null);
   const [editing, setEditing] = useState(false);
 
   const reload = async () => {
@@ -74,6 +222,8 @@ export function TaskPanel({
       await action();
       await reload();
       await onChanged();
+      // Follows the task to wherever that took it
+      setSection(null);
     } catch (error) {
       onError(error);
     }
@@ -85,27 +235,36 @@ export function TaskPanel({
 
   const status = taskStatus(task, cycle.state);
   const editable = task.stage === 'draft' && (cycle.state === 'editing' || cycle.state === 'draft');
-  // A task that has run opens on its run, one that hasn't on its definition
   const shown: Tab = tab ?? (task.jobs.length > 0 ? 'run' : 'definition');
+  const timeline = timelineOf(task);
+  const at = currentSection(task, timeline);
 
   return (
     <aside className="v2-panel">
       <header className="v2-panel-header">
-        <div>
+        <div className="v2-panel-heading">
           <div className={`v2-card-status ${status.tone}`}>
             <span className={`v2-dot ${status.tone}`} />
             {status.label}
+            {status.ask !== undefined && (shown !== 'run' || section !== null) && (
+              <button
+                className="v2-go"
+                onClick={() => {
+                  setTab('run');
+                  setSection(null);
+                }}
+              >
+                Go there →
+              </button>
+            )}
           </div>
           <h2>{task.title}</h2>
+          <PullRequests task={task} />
         </div>
         <button className="v2-icon-button" onClick={onClose} title="Close (Esc)">
           ×
         </button>
       </header>
-
-      {task.stage !== 'draft' && <Pipeline task={task} />}
-
-      {status.ask !== undefined && <NextStep task={task} cycle={cycle} act={act} />}
 
       <div className="v2-tabs" role="tablist">
         <button
@@ -126,7 +285,6 @@ export function TaskPanel({
           onClick={() => setTab('run')}
         >
           Run
-          {task.jobs.length > 0 && <span className="v2-count">{task.jobs.length}</span>}
         </button>
       </div>
 
@@ -138,8 +296,26 @@ export function TaskPanel({
           onEdit={() => setEditing(true)}
           onOpen={onOpen}
         />
+      ) : task.jobs.length === 0 && task.stage !== 'human_review' ? (
+        <div className="v2-tab-body">
+          <div className="v2-empty small">
+            {task.stage === 'waiting'
+              ? `Starts once ${task.dependsOn
+                  .filter((link) => link.stage !== 'published')
+                  .map((link) => `“${link.title}”`)
+                  .join(' and ')} ${task.dependsOn.length === 1 ? 'is' : 'are'} published.`
+              : 'Not started. Its agent starts once the cycle runs and the tasks it depends on are published.'}
+          </div>
+        </div>
       ) : (
-        <Run task={task} cycle={cycle} act={act} showNext={status.ask === undefined} />
+        <Run
+          task={task}
+          cycle={cycle}
+          timeline={timeline}
+          section={section ?? at}
+          onSection={(next) => setSection(next === at ? null : next)}
+          act={act}
+        />
       )}
 
       {editing && (
@@ -162,6 +338,584 @@ export function TaskPanel({
         />
       )}
     </aside>
+  );
+}
+
+/** The task's pull requests, one per repository, under its title: they're its outcome. */
+function PullRequests({ task }: { readonly task: Task }) {
+  return (
+    <div className="v2-pr-row">
+      {task.repositories.map((repository) =>
+        repository.pullRequestUrl ? (
+          <a
+            key={repository.name}
+            className="v2-pr published"
+            href={repository.pullRequestUrl}
+            target="_blank"
+            rel="noreferrer"
+            title={repository.title ?? repository.name}
+          >
+            <span className="v2-pr-icon">⇡</span>
+            {shortName(repository.name)} #{repository.pullRequestUrl.split('/').at(-1)} ↗
+          </a>
+        ) : (
+          <span
+            key={repository.name}
+            className={`v2-pr${repository.title ? ' submitted' : ''}`}
+            title={
+              repository.title
+                ? `Submitted: ${repository.title}. Its pull request opens once it's published.`
+                : 'Nothing submitted yet'
+            }
+          >
+            <span className="v2-pr-icon">{repository.title ? '◐' : '○'}</span>
+            {shortName(repository.name)}
+            <span className="v2-pr-state">{repository.title ? 'submitted' : 'no PR yet'}</span>
+          </span>
+        ),
+      )}
+    </div>
+  );
+}
+
+/** The run: the timeline, whose sections are tabs, and the section picked. */
+function Run({
+  task,
+  cycle,
+  timeline,
+  section,
+  onSection,
+  act,
+}: {
+  readonly task: Task;
+  readonly cycle: Cycle;
+  readonly timeline: Timeline;
+  readonly section: SectionId;
+  readonly onSection: (section: SectionId) => void;
+  readonly act: (action: () => Promise<unknown>) => Promise<void>;
+}) {
+  const sections = sectionsOf(task, timeline, cycle);
+  const lastJob = task.jobs.at(-1);
+  return (
+    <div className="v2-run">
+      <ol className="v2-timeline" role="tablist">
+        {sections.map((item) => (
+          <li key={item.id}>
+            <button
+              role="tab"
+              className={`${item.tone}${section === item.id ? ' active' : ''}`}
+              onClick={() => onSection(item.id)}
+            >
+              <span className="v2-timeline-bar" />
+              <span className="v2-timeline-label">
+                {item.label}
+                {(item.rounds ?? 0) > 1 && (
+                  <span className="v2-timeline-rounds">×{item.rounds}</span>
+                )}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ol>
+
+      <div className="v2-tab-body">
+        {section === 'work' && (
+          <WorkLog
+            jobs={timeline.initial}
+            latest={lastJob}
+            task={task}
+            act={act}
+            canAnswer={timeline.ai.length === 0 && timeline.you.length === 0}
+          />
+        )}
+        {section === 'ai' && (
+          <AiReview task={task} rounds={timeline.ai} latest={lastJob} act={act} />
+        )}
+        {section === 'you' && (
+          <YourReview
+            task={task}
+            rounds={timeline.you}
+            ai={timeline.ai}
+            latest={lastJob}
+            act={act}
+          />
+        )}
+        {section === 'publish' && <Publish task={task} jobs={timeline.publish} act={act} />}
+      </div>
+    </div>
+  );
+}
+
+/** ‹ Round 2 of 3 ›, for a section with rounds. */
+function Rounds({
+  count,
+  index,
+  onIndex,
+  label = 'Round',
+}: {
+  readonly count: number;
+  readonly index: number;
+  readonly onIndex: (index: number) => void;
+  readonly label?: string;
+}) {
+  if (count <= 1) {
+    return null;
+  }
+  return (
+    <div className="v2-rounds">
+      <button disabled={index === 0} onClick={() => onIndex(index - 1)} title="Previous round">
+        ‹
+      </button>
+      <span>
+        {label} {index + 1} <span className="v2-muted">of {count}</span>
+      </span>
+      <button disabled={index === count - 1} onClick={() => onIndex(index + 1)} title="Next round">
+        ›
+      </button>
+      {index !== count - 1 && (
+        <button className="v2-rounds-latest" onClick={() => onIndex(count - 1)}>
+          Latest
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** Which round is shown: the latest, unless the person browsed back. */
+function useRound(count: number) {
+  const [picked, setPicked] = useState<number | null>(null);
+  const index = picked !== null && picked < count ? picked : Math.max(0, count - 1);
+  return [index, (next: number) => setPicked(next === count - 1 ? null : next)] as const;
+}
+
+const startLabels: Partial<Record<NonNullable<Job['trigger']>, string>> = {
+  retry: 'Tried again',
+  ai_review: 'Working on the AI review’s feedback',
+  human_review: 'Working on your feedback',
+};
+
+/**
+ * The agent's work, as a conversation: what it said and the tools it ran, job after job, with
+ * the person's answers between, and the box to answer it, or to stop or retry it, at the end.
+ */
+function WorkLog({
+  jobs,
+  latest,
+  task,
+  act,
+  canAnswer = false,
+}: {
+  readonly jobs: readonly Job[];
+  readonly latest: Job | undefined;
+  readonly task: Task;
+  readonly act?: (action: () => Promise<unknown>) => Promise<void>;
+  readonly canAnswer?: boolean;
+}) {
+  const [reply, setReply] = useState('');
+  if (jobs.length === 0) {
+    return <div className="v2-empty small">Nothing yet.</div>;
+  }
+  const last = jobs.at(-1)!;
+  const isLatest = last === latest;
+  const asking =
+    canAnswer && isLatest && last.kind === 'work' && last.state === 'done' && task.stage === 'work';
+
+  return (
+    <div className="v2-chat">
+      {jobs.map((job, index) => {
+        const results = new Map(
+          job.messages
+            .filter((message) => message.role === 'tool')
+            .map((message) => [message.tool_call_id, message.content]),
+        );
+        return (
+          <div key={index} className="v2-chat-job">
+            {job.trigger === 'start' ? (
+              <div className="v2-chat-divider">
+                Started from the task’s definition · {time(job.startedAt)}
+              </div>
+            ) : job.trigger === 'answer' || job.trigger === 'feedback' ? (
+              <div className="v2-bubble you">
+                <div className="v2-bubble-who">You · {time(job.startedAt)}</div>
+                <Markdown text={job.messages[0]?.content ?? ''} />
+              </div>
+            ) : job.kind === 'review' ? (
+              <div className="v2-chat-divider">Reviewer started · {time(job.startedAt)}</div>
+            ) : (
+              <div className="v2-chat-divider">
+                {startLabels[job.trigger ?? 'start'] ?? 'Started'} · {time(job.startedAt)}
+              </div>
+            )}
+            {job.messages
+              .slice(job.messages[0]?.role === 'user' ? 1 : 0)
+              .map((message, position) => (
+                <MessageView key={position} message={message} results={results} />
+              ))}
+            {job.partial && <Markdown className="v2-said streaming" text={job.partial} />}
+            {job.step && <p className="v2-step">{job.step}…</p>}
+            {job.state === 'cancelled' && <div className="v2-chat-divider">Stopped</div>}
+            {job.error && (
+              <div className="v2-chat-error">
+                <span>{job.error}</span>
+                {act !== undefined && job === latest && (
+                  <button className="primary" onClick={() => void act(() => retry(task.id))}>
+                    ↻ Try again
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      })}
+
+      {act !== undefined && isLatest && isLive(last) && (
+        <div className="v2-chat-live">
+          <span className="v2-dot running" />
+          <span className="v2-live">{liveLine(task)}</span>
+          <button onClick={() => void act(() => cancel(task.id))}>■ Stop</button>
+        </div>
+      )}
+      {act !== undefined && isLatest && last.state === 'cancelled' && (
+        <div className="v2-chat-live">
+          <button className="primary" onClick={() => void act(() => retry(task.id))}>
+            ↻ Carry on
+          </button>
+        </div>
+      )}
+
+      {asking && act !== undefined && (
+        <div className="v2-composer attention">
+          <div className="v2-composer-hint">The agent is waiting for your answer</div>
+          <textarea
+            rows={3}
+            placeholder="Answer the agent…"
+            value={reply}
+            onChange={(event) => setReply(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && reply.trim()) {
+                void act(() => sendFeedback(task.id, reply));
+              }
+            }}
+          />
+          <div className="v2-composer-actions">
+            <span className="v2-muted">⌘↵ to send</span>
+            <button
+              className="primary"
+              disabled={!reply.trim()}
+              onClick={() => void act(() => sendFeedback(task.id, reply))}
+            >
+              Reply
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A dialog showing how a review came about: the reviewer's own work. */
+function ProcessDialog({
+  title,
+  job,
+  task,
+  onClose,
+}: {
+  readonly title: string;
+  readonly job: Job;
+  readonly task: Task;
+  readonly onClose: () => void;
+}) {
+  return (
+    <div className="v2-modal-backdrop" onClick={onClose}>
+      <div className="v2-modal" role="dialog" onClick={(event) => event.stopPropagation()}>
+        <div className="v2-modal-head">
+          <h2>{title}</h2>
+          <button className="v2-icon-button" onClick={onClose}>
+            ×
+          </button>
+        </div>
+        <WorkLog jobs={[job]} latest={undefined} task={task} />
+      </div>
+    </div>
+  );
+}
+
+/** The AI's review, round by round: its verdict in full, and the agent's work on it. */
+function AiReview({
+  task,
+  rounds,
+  latest,
+  act,
+}: {
+  readonly task: Task;
+  readonly rounds: readonly AiRound[];
+  readonly latest: Job | undefined;
+  readonly act: (action: () => Promise<unknown>) => Promise<void>;
+}) {
+  const [index, setIndex] = useRound(rounds.length);
+  const [inspecting, setInspecting] = useState(false);
+  const round = rounds[index];
+  if (round === undefined) {
+    return (
+      <div className="v2-empty small">
+        Once the agent submits its work, an AI reviews it before{' '}
+        {task.humanReview ? 'you do' : 'it’s published'}.
+      </div>
+    );
+  }
+  const review = round.review;
+  const verdict = verdictOf(review);
+  const reviewing = isLive(review);
+  return (
+    <>
+      <Rounds count={rounds.length} index={index} onIndex={setIndex} />
+      <article
+        className={`v2-review ${reviewing ? 'running' : review.approved === false ? 'changes' : review.state === 'failed' ? 'failed' : 'approved'}`}
+      >
+        <header>
+          <span className="v2-review-verdict">
+            {reviewing
+              ? 'Reviewing…'
+              : review.state === 'failed'
+                ? 'The review failed'
+                : review.approved === false
+                  ? 'Changes requested'
+                  : 'Approved'}
+          </span>
+          <span className="v2-muted">{time(review.endedAt ?? review.startedAt)}</span>
+        </header>
+        {reviewing ? (
+          <p className="v2-live">{liveLine(task)}</p>
+        ) : verdict !== null ? (
+          <Markdown text={verdict} />
+        ) : (
+          review.error && <p className="v2-error">{review.error}</p>
+        )}
+        <footer>
+          <button onClick={() => setInspecting(true)}>
+            {reviewing ? 'Watch the reviewer' : 'See how it reviewed'} (
+            {review.messages.flatMap((message) => message.tool_calls ?? []).length} steps)
+          </button>
+          {review.state === 'failed' && review === latest && (
+            <button className="primary" onClick={() => void act(() => retry(task.id))}>
+              ↻ Review again
+            </button>
+          )}
+        </footer>
+      </article>
+
+      {round.responses.length > 0 && (
+        <>
+          <h3 className="v2-run-heading">The agent’s response</h3>
+          <WorkLog jobs={round.responses} latest={latest} task={task} act={act} />
+        </>
+      )}
+
+      {inspecting && (
+        <ProcessDialog
+          title={`AI review, round ${index + 1}`}
+          job={review}
+          task={task}
+          onClose={() => setInspecting(false)}
+        />
+      )}
+    </>
+  );
+}
+
+/**
+ * The person's review, round by round, as the AI's is: what was submitted to them, and their
+ * conversation with the agent about it. The open round has the box to reply, ask for changes or
+ * approve.
+ */
+function YourReview({
+  task,
+  rounds,
+  ai,
+  latest,
+  act,
+}: {
+  readonly task: Task;
+  readonly rounds: readonly HumanRound[];
+  readonly ai: readonly AiRound[];
+  readonly latest: Job | undefined;
+  readonly act: (action: () => Promise<unknown>) => Promise<void>;
+}) {
+  const [index, setIndex] = useRound(rounds.length);
+  const [reply, setReply] = useState('');
+  const round = rounds[index];
+  if (round === undefined) {
+    return (
+      <div className="v2-empty small">
+        The work comes to you{' '}
+        {task.aiReview ? 'once the AI approves it' : 'once the agent submits it'}.
+      </div>
+    );
+  }
+  const open =
+    index === rounds.length - 1 && task.stage === 'human_review' && round.feedback === undefined;
+  const summary = lastWords(round.submitted);
+  const aiVerdict = [...ai].reverse().find((candidate) => candidate.review.approved === true);
+  const send = () =>
+    void act(async () => {
+      await sendFeedback(task.id, reply);
+      setReply('');
+    });
+
+  return (
+    <>
+      <Rounds count={rounds.length} index={index} onIndex={setIndex} />
+      <article className="v2-submitted">
+        <header>
+          <span className="v2-review-verdict">Submitted for your review</span>
+          <span className="v2-muted">{time(round.submitted?.endedAt)}</span>
+        </header>
+        {summary !== null && <Markdown text={summary} />}
+        {task.aiReview && aiVerdict !== undefined && (
+          <p className="v2-submitted-ai">
+            <span className="v2-dot done" /> AI review approved: {verdictOf(aiVerdict.review)}
+          </p>
+        )}
+      </article>
+
+      {round.feedback !== undefined && (
+        <div className="v2-chat">
+          <div className="v2-bubble you">
+            <div className="v2-bubble-who">You · {time(round.feedback.startedAt)}</div>
+            <Markdown text={round.feedback.messages[0]?.content ?? ''} />
+          </div>
+          <WorkLog jobs={round.responses} latest={latest} task={task} act={act} />
+        </div>
+      )}
+
+      {round.approved !== undefined && (
+        <div className="v2-chat-divider done">
+          ✓ You approved it · {time(round.approved.startedAt)}
+        </div>
+      )}
+
+      {open && (
+        <div className="v2-composer attention">
+          <div className="v2-composer-hint">
+            Your turn: approve it, or tell the agent what to change
+          </div>
+          <textarea
+            rows={4}
+            placeholder="Ask for changes, or ask the agent a question… (Markdown)"
+            value={reply}
+            onChange={(event) => setReply(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && reply.trim()) {
+                send();
+              }
+            }}
+          />
+          <div className="v2-composer-actions">
+            <button disabled={!reply.trim()} onClick={send}>
+              Send to the agent
+            </button>
+            <span className="v2-spacer" />
+            <button className="primary" onClick={() => void act(() => approve(task.id))}>
+              ✓ Approve and publish
+            </button>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+/** Publishing: when it was, and the pull requests it opened, or why not yet. */
+function Publish({
+  task,
+  jobs,
+  act,
+}: {
+  readonly task: Task;
+  readonly jobs: readonly Job[];
+  readonly act: (action: () => Promise<unknown>) => Promise<void>;
+}) {
+  const job = jobs.at(-1);
+  if (task.stage === 'published' && job !== undefined) {
+    return (
+      <article className="v2-review approved">
+        <header>
+          <span className="v2-review-verdict">Published</span>
+          <span className="v2-muted">{time(job.endedAt)}</span>
+        </header>
+        <ul className="v2-prs">
+          {task.repositories.map((repository) => (
+            <li key={repository.name}>
+              <span className="v2-repo">{repository.name}</span>
+              {repository.pullRequestUrl && (
+                <a href={repository.pullRequestUrl} target="_blank" rel="noreferrer">
+                  {repository.title ?? 'Pull request'} ↗
+                </a>
+              )}
+            </li>
+          ))}
+        </ul>
+        <p className="v2-muted">Merge the pull requests on GitHub.</p>
+      </article>
+    );
+  }
+  if (job !== undefined && isLive(job)) {
+    return (
+      <article className="v2-review running">
+        <header>
+          <span className="v2-review-verdict">Publishing…</span>
+          <span className="v2-muted">{time(job.startedAt)}</span>
+        </header>
+        <p className="v2-live">{job.step ?? 'Opening pull requests'}…</p>
+      </article>
+    );
+  }
+  if (job?.state === 'failed') {
+    return (
+      <article className="v2-review failed">
+        <header>
+          <span className="v2-review-verdict">Publishing failed</span>
+          <span className="v2-muted">{time(job.endedAt)}</span>
+        </header>
+        <p className="v2-error">{job.error}</p>
+        <footer>
+          <button className="primary" onClick={() => void act(() => retry(task.id))}>
+            ↻ Try again
+          </button>
+        </footer>
+      </article>
+    );
+  }
+  return (
+    <div className="v2-empty small">
+      Not published yet.{' '}
+      {task.humanReview
+        ? 'It’s published once you approve it.'
+        : 'It’s published once the reviews pass.'}
+    </div>
+  );
+}
+
+function MessageView({
+  message,
+  results,
+}: {
+  readonly message: Message;
+  readonly results: ReadonlyMap<string | undefined, string | undefined>;
+}) {
+  if (message.role === 'tool') {
+    return null;
+  }
+  if (message.role === 'user') {
+    return <Markdown className="v2-prompt" text={message.content ?? ''} />;
+  }
+  return (
+    <>
+      {message.content && <Markdown className="v2-said" text={message.content} />}
+      {message.tool_calls?.map((call) => (
+        <ToolView key={call.id} call={call} result={results.get(call.id)} />
+      ))}
+    </>
   );
 }
 
@@ -277,345 +1031,6 @@ function Definition({
         )}
       </div>
     </div>
-  );
-}
-
-const jobLabels = { work: 'Agent', review: 'AI review', publish: 'Publish' } as const;
-
-const jobMark = (job: Job) =>
-  job.state === 'running' || job.state === 'queued'
-    ? 'running'
-    : job.state === 'failed'
-      ? 'failed'
-      : job.state === 'cancelled'
-        ? 'attention'
-        : job.kind === 'review' && job.approved === false
-          ? 'attention'
-          : 'done';
-
-/** The task's run: where it stands, its pull requests, and a tab for each of its jobs. */
-function Run({
-  task,
-  cycle,
-  act,
-  showNext,
-}: {
-  readonly task: Task;
-  readonly cycle: Cycle;
-  readonly act: (action: () => Promise<unknown>) => Promise<void>;
-  readonly showNext: boolean;
-}) {
-  const [picked, setPicked] = useState<number | null>(null);
-  if (task.jobs.length === 0) {
-    return (
-      <div className="v2-tab-body">
-        {showNext && <NextStep task={task} cycle={cycle} act={act} />}
-        <div className="v2-empty small">
-          {task.stage === 'draft'
-            ? 'Not started. Its agent starts once the cycle runs and the tasks it depends on are published.'
-            : 'Nothing has run yet.'}
-        </div>
-      </div>
-    );
-  }
-  const last = task.jobs.length - 1;
-  const index = picked !== null && picked <= last ? picked : last;
-  const job = task.jobs[index]!;
-  // Numbers each kind of job, so a second agent run reads as such
-  const counts = new Map<string, number>();
-  const names = task.jobs.map((candidate) => {
-    const count = (counts.get(candidate.kind) ?? 0) + 1;
-    counts.set(candidate.kind, count);
-    return count > 1 ? `${jobLabels[candidate.kind]} ${count}` : jobLabels[candidate.kind];
-  });
-
-  return (
-    <div className="v2-tab-body">
-      {showNext && <NextStep task={task} cycle={cycle} act={act} />}
-
-      <section className="v2-run-section">
-        <h3>Pull requests</h3>
-        <ul className="v2-prs">
-          {task.repositories.map((repository) => (
-            <li key={repository.name}>
-              <span className="v2-repo">{shortName(repository.name)}</span>
-              {repository.pullRequestUrl ? (
-                <a href={repository.pullRequestUrl} target="_blank" rel="noreferrer">
-                  {repository.title ?? 'Pull request'} ↗
-                </a>
-              ) : repository.title ? (
-                <span>
-                  {repository.title} <span className="v2-muted">· submitted, not published</span>
-                </span>
-              ) : (
-                <span className="v2-muted">nothing submitted yet</span>
-              )}
-            </li>
-          ))}
-        </ul>
-      </section>
-
-      <section className="v2-run-section">
-        <h3>Timeline</h3>
-        <div className="v2-subtabs" role="tablist">
-          {task.jobs.map((candidate, position) => (
-            <button
-              key={position}
-              role="tab"
-              className={position === index ? 'active' : ''}
-              onClick={() => setPicked(position === last ? null : position)}
-            >
-              <span className={`v2-dot ${jobMark(candidate)}`} />
-              {names[position]}
-            </button>
-          ))}
-        </div>
-        <JobView job={job} />
-      </section>
-    </div>
-  );
-}
-
-/** One job: how it went, what started it, what the agent said, and the tools it ran. */
-function JobView({ job }: { readonly job: Job }) {
-  const calls = job.messages.flatMap((message) => message.tool_calls ?? []);
-  const results = new Map(
-    job.messages
-      .filter((message) => message.role === 'tool')
-      .map((message) => [message.tool_call_id, message.content]),
-  );
-  const outcome =
-    job.state === 'done'
-      ? job.kind === 'review'
-        ? job.approved
-          ? 'Approved'
-          : 'Asked for changes'
-        : 'Done'
-      : job.state === 'running'
-        ? 'Running'
-        : job.state[0]!.toUpperCase() + job.state.slice(1);
-  return (
-    <div className="v2-job">
-      <div className="v2-job-summary">
-        <span className={`v2-card-status ${jobMark(job)}`}>
-          <span className={`v2-dot ${jobMark(job)}`} />
-          {outcome}
-        </span>
-        <span className="v2-muted">
-          {calls.length} tool call{calls.length === 1 ? '' : 's'}
-        </span>
-      </div>
-      <div className="v2-job-body">
-        {job.messages.map((message, index) => (
-          <MessageView key={index} message={message} results={results} />
-        ))}
-        {job.partial && <p className="v2-said streaming">{job.partial}</p>}
-        {job.step && <p className="v2-step">{job.step}…</p>}
-        {job.error && <p className="v2-error">{job.error}</p>}
-        {job.messages.length === 0 && !job.step && !job.partial && (
-          <p className="v2-muted">
-            {job.kind === 'publish'
-              ? 'Opens or updates a pull request in each repository.'
-              : 'Nothing yet.'}
-          </p>
-        )}
-      </div>
-    </div>
-  );
-}
-
-/** The steps of the task's way to a pull request, and where it is on it. */
-function Pipeline({ task }: { readonly task: Task }) {
-  const steps = pipelineOf(task);
-  const at = stageIndex(task.stage);
-  const job = task.jobs.at(-1);
-  return (
-    <ol className="v2-pipeline">
-      {steps.map((step) => {
-        const index = stageIndex(step.stage);
-        const state =
-          task.stage === 'published' || at > index
-            ? 'done'
-            : at === index
-              ? job?.state === 'failed'
-                ? 'failed'
-                : 'now'
-              : 'later';
-        return (
-          <li key={step.stage} className={state}>
-            <span className="v2-pipeline-mark" />
-            {step.label}
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
-
-/** The one thing the person can do with the task now, up front. */
-function NextStep({
-  task,
-  cycle,
-  act,
-}: {
-  readonly task: Task;
-  readonly cycle: Cycle;
-  readonly act: (action: () => Promise<unknown>) => Promise<void>;
-}) {
-  const [reply, setReply] = useState('');
-  const [changing, setChanging] = useState(false);
-  const status = taskStatus(task, cycle.state);
-  const job = task.jobs.at(-1);
-  const send = () =>
-    void act(async () => {
-      await sendFeedback(task.id, reply);
-      setReply('');
-      setChanging(false);
-    });
-
-  const replyBox = (placeholder: string, label: string) => (
-    <div className="v2-reply">
-      <textarea
-        autoFocus
-        rows={3}
-        placeholder={placeholder}
-        value={reply}
-        onChange={(event) => setReply(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && reply.trim()) {
-            send();
-          }
-        }}
-      />
-      <div className="v2-reply-actions">
-        <span className="v2-muted">⌘↵ to send</span>
-        <button className="primary" disabled={!reply.trim()} onClick={send}>
-          {label}
-        </button>
-      </div>
-    </div>
-  );
-
-  if (status.ask === 'review') {
-    const aiReview = [...task.jobs].reverse().find((candidate) => candidate.kind === 'review');
-    const verdict = aiReview === undefined ? null : verdictOf(aiReview);
-    return (
-      <div className="v2-next attention">
-        <div className="v2-next-title">Ready for your review</div>
-        <p>
-          The agent submitted to {task.repositories.length} repositor
-          {task.repositories.length === 1 ? 'y' : 'ies'}. Approving opens the pull requests.
-        </p>
-        {verdict !== null && (
-          <blockquote>
-            <strong>AI review approved:</strong> {verdict}
-          </blockquote>
-        )}
-        {changing ? (
-          replyBox('What should change?', 'Send back to the agent')
-        ) : (
-          <div className="v2-next-actions">
-            <button className="primary" onClick={() => void act(() => approve(task.id))}>
-              ✓ Approve and publish
-            </button>
-            <button onClick={() => setChanging(true)}>Request changes</button>
-          </div>
-        )}
-      </div>
-    );
-  }
-
-  if (status.ask === 'question') {
-    return (
-      <div className="v2-next attention">
-        <div className="v2-next-title">The agent is waiting for you</div>
-        <blockquote>{lastWords(job)}</blockquote>
-        {replyBox('Answer the agent…', 'Reply and continue')}
-      </div>
-    );
-  }
-
-  if (status.ask === 'failed' || status.ask === 'stopped') {
-    return (
-      <div className="v2-next failed">
-        <div className="v2-next-title">
-          {status.ask === 'failed'
-            ? `${job?.kind === 'work' ? 'The agent' : 'The job'} failed`
-            : 'Stopped'}
-        </div>
-        {job?.error && <p className="v2-error">{job.error}</p>}
-        {changing ? (
-          replyBox('Tell the agent what to do differently…', 'Send and run again')
-        ) : (
-          <div className="v2-next-actions">
-            <button className="primary" onClick={() => void act(() => retry(task.id))}>
-              ↻ Try again
-            </button>
-            <button onClick={() => setChanging(true)}>Try again with a note</button>
-          </div>
-        )}
-      </div>
-    );
-  }
-
-  if (status.lane === 'moving') {
-    return (
-      <div className="v2-next running">
-        <div className="v2-next-title">{status.label}</div>
-        <p className="v2-live">{liveLine(task)}</p>
-        <div className="v2-next-actions">
-          <button onClick={() => void act(() => cancel(task.id))}>■ Stop</button>
-        </div>
-      </div>
-    );
-  }
-
-  if (status.lane === 'blocked') {
-    return (
-      <div className="v2-next">
-        <div className="v2-next-title">Starts once these are published</div>
-        <p>
-          {task.dependsOn
-            .filter((link) => link.stage !== 'published')
-            .map((link) => link.title)
-            .join(', ')}
-        </p>
-      </div>
-    );
-  }
-
-  if (task.stage === 'published') {
-    return (
-      <div className="v2-next done">
-        <div className="v2-next-title">Published</div>
-        <p>Pull requests are open; merge them on GitHub.</p>
-      </div>
-    );
-  }
-
-  return null;
-}
-
-function MessageView({
-  message,
-  results,
-}: {
-  readonly message: Message;
-  readonly results: ReadonlyMap<string | undefined, string | undefined>;
-}) {
-  if (message.role === 'tool') {
-    return null;
-  }
-  if (message.role === 'user') {
-    return <Markdown className="v2-prompt" text={message.content ?? ''} />;
-  }
-  return (
-    <>
-      {message.content && <Markdown className="v2-said" text={message.content} />}
-      {message.tool_calls?.map((call) => (
-        <ToolView key={call.id} call={call} result={results.get(call.id)} />
-      ))}
-    </>
   );
 }
 

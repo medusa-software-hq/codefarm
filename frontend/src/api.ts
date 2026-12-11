@@ -89,7 +89,28 @@ export type Job = {
   readonly approved?: boolean | null;
   /** Its log: what started it, and what its agent did. */
   readonly messages: readonly Message[];
+  /**
+   * What started it, which the redesign's timeline sorts jobs by: the cycle running (`start`), the
+   * person answering the agent (`answer`), an AI review asking for changes (`ai_review`), the
+   * person's review doing so (`human_review`), other feedback, a retry, work submitted for review
+   * or publishing (`submitted`), or the person approving it (`approved`). Proposed; only the fake
+   * backend answers it.
+   */
+  readonly trigger?: JobTrigger;
+  /** When it started and ended, as ISO 8601. Proposed; only the fake backend answers them. */
+  readonly startedAt?: string;
+  readonly endedAt?: string | null;
 };
+
+export type JobTrigger =
+  | 'start'
+  | 'answer'
+  | 'ai_review'
+  | 'human_review'
+  | 'feedback'
+  | 'retry'
+  | 'submitted'
+  | 'approved';
 
 /**
  * A repository the task works on, as `owner/name` on GitHub, what the agent submitted there, to be

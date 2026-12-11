@@ -12,6 +12,7 @@ import type {
   TaskForm,
   TaskLink,
 } from '../api.ts';
+import type { JobTrigger } from '../api.ts';
 import { type Beat, publishScript, reviewScript, startingMessage, workScript } from './script.ts';
 
 /**
@@ -31,6 +32,9 @@ type MockJob = {
   /** What's left to play, and how far into its first beat it is. */
   script: Beat[];
   elapsed: number;
+  trigger: JobTrigger;
+  startedAt: string;
+  endedAt: string | null;
   /** Whether it fails once its script is played, to show a failure. */
   fails?: string;
   /** Whether the agent ended asking a question, submitting nothing, so the task waits for feedback. */
@@ -71,7 +75,7 @@ export type Result<T> = { ok: true; value: T } | { ok: false; status: number; er
 const ok = <T>(value: T): Result<T> => ({ ok: true, value });
 const fail = (status: number, error: string): Result<never> => ({ ok: false, status, error });
 
-const storageKey = 'codefarm-mock-v3';
+const storageKey = 'codefarm-mock-v4';
 
 /** How fast fake jobs play: a beat's tick, and how many characters the agent writes in one. */
 export const tickMs = 600;
@@ -91,8 +95,24 @@ const slug = (title: string) =>
 
 // --- Jobs -----------------------------------------------------------------------------------------
 
-function newJob(kind: Job['kind'], start: string | null, script: Beat[]): MockJob {
+/**
+ * The fake's clock: real time, except while the samples are built, when it's set back a few hours
+ * and moves on with every beat, so their history has times that read as such.
+ */
+let replaying: number | null = null;
+const now = () => new Date(replaying ?? Date.now()).toISOString();
+
+function newJob(
+  kind: Job['kind'],
+  start: string | null,
+  script: Beat[],
+  trigger: JobTrigger,
+): MockJob {
   return {
+    trigger,
+    startedAt: now(),
+    endedAt: null,
+
     kind,
     state: 'queued',
     partial: null,
@@ -107,6 +127,9 @@ function newJob(kind: Job['kind'], start: string | null, script: Beat[]): MockJo
 
 /** Plays a job's script one tick on; answers whether it has ended. */
 function advance(job: MockJob): boolean {
+  if (replaying !== null) {
+    replaying += 9000;
+  }
   if (job.state === 'queued') {
     job.state = 'running';
     return false;
@@ -125,6 +148,7 @@ function advance(job: MockJob): boolean {
     } else {
       job.state = 'done';
     }
+    job.endedAt = now();
     return true;
   }
 
@@ -192,9 +216,9 @@ const isBusy = (task: MockTask) => {
 };
 const repoNames = (task: MockTask) => task.repositories.map(({ name }) => name);
 
-function startWork(task: MockTask, start: string) {
+function startWork(task: MockTask, start: string, trigger: JobTrigger = 'start') {
   task.stage = 'work';
-  task.jobs.push(newJob('work', start, workScript(task.title, repoNames(task))));
+  task.jobs.push(newJob('work', start, workScript(task.title, repoNames(task)), trigger));
 }
 
 function startReview(task: MockTask) {
@@ -206,13 +230,14 @@ function startReview(task: MockTask) {
       'review',
       `Review the work submitted on "${task.title}".`,
       reviewScript(repoNames(task), approved),
+      'submitted',
     ),
   );
 }
 
-function startPublish(task: MockTask) {
+function startPublish(task: MockTask, trigger: JobTrigger = 'submitted') {
   task.stage = 'publish';
-  task.jobs.push(newJob('publish', null, publishScript()));
+  task.jobs.push(newJob('publish', null, publishScript(), trigger));
 }
 
 /** What comes after a review by the person, or none. */
@@ -248,7 +273,7 @@ function onDone(state: State, task: MockTask, job: MockJob) {
           .flatMap((message) => message.tool_calls ?? [])
           .find((call) => call.function.name === 'request_changes');
         const args = JSON.parse(feedback?.function.arguments ?? '{}') as { feedback?: string };
-        startWork(task, `A review asked for changes:\n\n${args.feedback ?? ''}`);
+        startWork(task, args.feedback ?? '', 'ai_review');
       } else {
         afterReviews(task, true);
       }
@@ -327,14 +352,18 @@ function sampleTask(
   return task;
 }
 
-/** Plays a task's jobs at once until it reaches [stage], or a job of it is running. */
+/** Plays a task's jobs at once until it reaches [stage], then [ticks] of the job it's at. */
 function playTo(state: State, task: MockTask, stage: Stage, ticks = 0) {
   startWork(task, task.description);
+  playOn(state, task, stage, ticks);
+}
+
+/** Plays a task's jobs on from where it is, as [playTo] does. */
+function playOn(state: State, task: MockTask, stage: Stage, ticks = 0) {
   while (task.stage !== stage) {
     const job = latest(task)!;
     if (task.stage === 'human_review') {
-      task.stage = 'publish';
-      task.jobs.push(newJob('publish', null, publishScript()));
+      startPublish(task, 'approved');
       continue;
     }
     finish(job);
@@ -347,6 +376,7 @@ function playTo(state: State, task: MockTask, stage: Stage, ticks = 0) {
 }
 
 function samples(): State {
+  replaying = Date.now() - 5 * 60 * 60 * 1000;
   const state: State = {
     cycles: [],
     tasks: {},
@@ -446,6 +476,13 @@ function samples(): State {
     ),
   );
   playTo(state, settings, 'human_review');
+  // A round of the person's review: they asked for a change, which went through the AI again
+  startWork(
+    settings,
+    'Looks good overall. Two things:\n\n- Headings in **sentence case** (\u201cNotification settings\u201d, not \u201cNotification Settings\u201d).\n- The Billing section should stay collapsed by default: most people never open it.',
+    'human_review',
+  );
+  playOn(state, settings, 'human_review');
   const export_ = add(
     sampleTask(
       current,
@@ -474,7 +511,9 @@ function samples(): State {
     ),
   );
   export_.picky = true;
-  playTo(state, export_, 'work', 12);
+  playTo(state, export_, 'ai_review');
+  // Its first AI review asks for changes, which the agent is working on
+  playOn(state, export_, 'work', 12);
   const rateLimit = add(
     sampleTask(
       current,
@@ -559,6 +598,7 @@ function samples(): State {
     ),
   );
 
+  replaying = null;
   return state;
 }
 
@@ -603,6 +643,9 @@ const jobOf = (job: MockJob): Job => ({
   error: job.error,
   approved: job.approved,
   messages: job.messages,
+  trigger: job.trigger,
+  startedAt: job.startedAt,
+  endedAt: job.endedAt,
 });
 
 const summaryOf = (cycle: MockCycle): CycleSummary => ({
@@ -922,7 +965,12 @@ export function sendFeedback(taskId: string, content: string): Result<void> {
   if (task.value.stage === 'waiting' || task.value.stage === 'published') {
     return fail(409, 'The task can’t do that now');
   }
-  startWork(task.value, content.trim());
+  const stage = task.value.stage;
+  startWork(
+    task.value,
+    content.trim(),
+    stage === 'human_review' ? 'human_review' : stage === 'work' ? 'answer' : 'feedback',
+  );
   return saved(undefined);
 }
 
@@ -937,13 +985,13 @@ export function retry(taskId: string): Result<void> {
   }
   switch (job.kind) {
     case 'work':
-      startWork(task.value, 'Carry on where you stopped.');
+      startWork(task.value, 'Carry on where you stopped.', 'retry');
       break;
     case 'review':
       startReview(task.value);
       break;
     case 'publish':
-      startPublish(task.value);
+      startPublish(task.value, job.trigger);
       break;
   }
   return saved(undefined);
@@ -957,7 +1005,7 @@ export function approve(taskId: string): Result<void> {
   if (task.value.stage !== 'human_review') {
     return fail(409, 'The task isn’t waiting for your review');
   }
-  startPublish(task.value);
+  startPublish(task.value, 'approved');
   return saved(undefined);
 }
 

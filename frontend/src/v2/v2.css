@@ -1250,3 +1250,324 @@
 .v2 .v2-md {
   white-space: normal;
 }
+
+/* Iteration 3: header with PRs, timeline tabs, rounds, chat */
+.v2-panel-heading h2 {
+  margin: 4px 0 8px;
+}
+.v2 .v2-go {
+  border: none;
+  background: none;
+  padding: 0 0 0 6px;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+}
+.v2-pr-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.v2-pr {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 2px 9px;
+  color: var(--muted);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.v2-pr.submitted {
+  color: #8a6100;
+  border-color: #ecd9a6;
+  background: #fffbea;
+}
+.v2-pr.published {
+  color: var(--done);
+  border-color: #bfe6cb;
+  background: #effaf2;
+  font-weight: 600;
+}
+.v2-pr.published:hover {
+  text-decoration: underline;
+}
+.v2-pr-icon {
+  font-size: 11px;
+}
+.v2-pr-state {
+  opacity: 0.8;
+}
+
+.v2-timeline {
+  display: flex;
+  list-style: none;
+  margin: 0;
+  padding: 14px 20px 0;
+  gap: 4px;
+}
+.v2-timeline li {
+  flex: 1;
+  min-width: 0;
+}
+.v2 .v2-timeline button {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border: none;
+  background: none;
+  padding: 0 0 10px;
+  border-radius: 0;
+  text-align: left;
+  color: var(--muted);
+  border-bottom: 2px solid transparent;
+}
+.v2 .v2-timeline button:hover:not(:disabled) {
+  background: none;
+  border: none;
+  border-bottom: 2px solid var(--line);
+}
+.v2 .v2-timeline button.active,
+.v2 .v2-timeline button.active:hover {
+  color: var(--text);
+  border-bottom: 2px solid var(--text);
+}
+.v2-timeline-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: #e6e5e1;
+}
+.v2-timeline button.done .v2-timeline-bar {
+  background: var(--done);
+}
+.v2-timeline button.running .v2-timeline-bar {
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--running) 0 6px,
+    #6f97f5 6px 12px
+  );
+  background-size: 34px 100%;
+  animation: v2-stripes 1s linear infinite;
+}
+.v2-timeline button.attention .v2-timeline-bar {
+  background: var(--attention);
+}
+.v2-timeline button.failed .v2-timeline-bar {
+  background: var(--failed);
+}
+@keyframes v2-stripes {
+  to {
+    background-position: 34px 0;
+  }
+}
+.v2-timeline-label {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.v2-timeline button.attention .v2-timeline-label {
+  color: var(--attention);
+}
+.v2-timeline button.failed .v2-timeline-label {
+  color: var(--failed);
+}
+.v2-timeline-rounds {
+  font-weight: 500;
+  color: var(--muted);
+  margin-left: 4px;
+}
+.v2-run {
+  border-top: 1px solid var(--line);
+  margin-top: -1px;
+}
+.v2-run .v2-timeline {
+  border-bottom: 1px solid var(--line);
+}
+
+.v2-rounds {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.v2 .v2-rounds button {
+  padding: 0 9px;
+  font-size: 16px;
+  line-height: 24px;
+}
+.v2 .v2-rounds .v2-rounds-latest {
+  font-size: 12px;
+  margin-left: auto;
+}
+
+.v2-review,
+.v2-submitted {
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--done);
+  border-radius: 8px;
+  padding: 12px 14px;
+  background: white;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.v2-review.changes {
+  border-left-color: var(--attention);
+  background: var(--attention-soft);
+}
+.v2-review.running {
+  border-left-color: var(--running);
+}
+.v2-review.failed {
+  border-left-color: var(--failed);
+  background: var(--failed-soft);
+}
+.v2-submitted {
+  border-left-color: var(--accent);
+}
+.v2-review > header,
+.v2-submitted > header {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+}
+.v2-review-verdict {
+  font-weight: 700;
+}
+.v2-review.changes .v2-review-verdict {
+  color: var(--attention);
+}
+.v2-review.approved .v2-review-verdict {
+  color: var(--done);
+}
+.v2-review > footer {
+  display: flex;
+  gap: 8px;
+}
+.v2 .v2-review > footer button {
+  font-size: 12px;
+}
+.v2-submitted-ai {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+}
+.v2-run-heading {
+  margin: 8px 0 0;
+}
+
+.v2-chat {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.v2-chat-job {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.v2-chat-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin: 6px 0 2px;
+}
+.v2-chat-divider::before,
+.v2-chat-divider::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--line);
+}
+.v2-chat-divider.done {
+  color: var(--done);
+  font-weight: 600;
+}
+.v2-bubble {
+  align-self: flex-end;
+  max-width: 88%;
+  background: var(--accent-soft);
+  border-radius: 12px 12px 4px 12px;
+  padding: 8px 12px;
+}
+.v2-bubble-who {
+  font-size: 11px;
+  color: var(--muted);
+  margin-bottom: 2px;
+}
+.v2-chat-error {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  color: var(--failed);
+  background: var(--failed-soft);
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+.v2-chat-live {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  background: #f1f5ff;
+  border-radius: 6px;
+}
+.v2-chat-live .v2-live {
+  flex: 1;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.v2-composer {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px;
+  background: white;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.v2-composer.attention {
+  border-color: #f6d4bd;
+  background: var(--attention-soft);
+}
+.v2-composer-hint {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--attention);
+}
+.v2-composer textarea {
+  resize: vertical;
+}
+.v2-composer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.v2-modal-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+}
+.v2-said.streaming::after {
+  content: none;
+}
+.v2-said.streaming > :last-child::after {
+  content: '▍';
+  animation: v2-pulse 1s infinite;
+}
