@@ -33,6 +33,8 @@ type MockJob = {
   elapsed: number;
   /** Whether it fails once its script is played, to show a failure. */
   fails?: string;
+  /** Whether the agent ended asking a question, submitting nothing, so the task waits for feedback. */
+  asks?: boolean;
 };
 
 /** A task's repository, as the fake changes it. */
@@ -69,7 +71,7 @@ export type Result<T> = { ok: true; value: T } | { ok: false; status: number; er
 const ok = <T>(value: T): Result<T> => ({ ok: true, value });
 const fail = (status: number, error: string): Result<never> => ({ ok: false, status, error });
 
-const storageKey = 'codefarm-mock-v1';
+const storageKey = 'codefarm-mock-v2';
 
 /** How fast fake jobs play: a beat's tick, and how many characters the agent writes in one. */
 export const tickMs = 600;
@@ -231,6 +233,9 @@ function onDone(state: State, task: MockTask, job: MockJob) {
   }
   switch (job.kind) {
     case 'work':
+      if (job.asks === true) {
+        return;
+      }
       for (const repository of task.repositories) {
         repository.title = task.title;
         repository.description = `${task.title}.\n\nThe tests cover the new case.`;
@@ -454,6 +459,28 @@ function samples(): State {
   ).stage = 'waiting';
 
   current.state = 'running';
+
+  const passkeys = add(
+    sampleTask(
+      current,
+      'Let people sign in with passkeys',
+      'Add passkeys as a way to sign in, next to passwords.',
+      ['acme/api', 'acme/web'],
+      { aiReview: true },
+    ),
+  );
+  startWork(passkeys, passkeys.description);
+  const asking = latest(passkeys)!;
+  asking.asks = true;
+  asking.script = [
+    ...asking.script.slice(0, 4),
+    {
+      kind: 'say',
+      content:
+        'Before I go on, one question: should passkeys replace the "remember me" cookie, or live next to it? Replacing it signs everyone out once; keeping both means two ways to stay signed in. I\u2019d replace it, but it\u2019s your call.',
+    },
+  ];
+  finish(asking);
 
   // A draft of the next cycle
   const draft: MockCycle = { id: id(), number: 3, state: 'draft', tasks: [] };

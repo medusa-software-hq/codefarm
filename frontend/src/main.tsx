@@ -1,6 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App.tsx';
+import { App as Reimagined } from './v2/App.tsx';
 
 const root = document.getElementById('root');
 if (root === null) {
@@ -15,6 +16,10 @@ if (import.meta.env.MODE === 'mock') {
 
 createRoot(root).render(
   <StrictMode>
-    <App />
+    {import.meta.env.MODE === 'mock' && !location.pathname.startsWith('/classic') ? (
+      <Reimagined />
+    ) : (
+      <App />
+    )}
   </StrictMode>,
 );
