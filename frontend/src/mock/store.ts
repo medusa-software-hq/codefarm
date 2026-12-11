@@ -1,5 +1,6 @@
 import type {
   ApiKey,
+  Revision,
   Cycle,
   CycleState,
   CycleSummary,
@@ -13,7 +14,15 @@ import type {
   TaskLink,
 } from '../api.ts';
 import type { JobTrigger } from '../api.ts';
-import { type Beat, publishScript, reviewScript, startingMessage, workScript } from './script.ts';
+import {
+  type Beat,
+  type Effect,
+  publishScript,
+  questionScript,
+  reviewScript,
+  startingMessage,
+  workScript,
+} from './script.ts';
 
 /**
  * A fake of Codefarm's service, in the browser: the person's cycles and tasks, the listed
@@ -33,6 +42,8 @@ type MockJob = {
   script: Beat[];
   elapsed: number;
   trigger: JobTrigger;
+  revision: number | null;
+  produced: number | null;
   startedAt: string;
   endedAt: string | null;
   /** Whether it fails once its script is played, to show a failure. */
@@ -58,6 +69,9 @@ type MockTask = {
   jobs: MockJob[];
   /** Whether its next AI review asks for changes, to show that path. */
   picky?: boolean;
+  /** Whether CI fails once on its next agent run, to show that path. */
+  flakyCi?: boolean;
+  revisions: Revision[];
 };
 
 type MockCycle = { id: string; number: number; state: CycleState; tasks: string[] };
@@ -75,7 +89,7 @@ export type Result<T> = { ok: true; value: T } | { ok: false; status: number; er
 const ok = <T>(value: T): Result<T> => ({ ok: true, value });
 const fail = (status: number, error: string): Result<never> => ({ ok: false, status, error });
 
-const storageKey = 'codefarm-mock-v4';
+const storageKey = 'codefarm-mock-v5';
 
 /** How fast fake jobs play: a beat's tick, and how many characters the agent writes in one. */
 export const tickMs = 600;
@@ -110,6 +124,8 @@ function newJob(
 ): MockJob {
   return {
     trigger,
+    revision: null,
+    produced: null,
     startedAt: now(),
     endedAt: null,
 
@@ -126,7 +142,7 @@ function newJob(
 }
 
 /** Plays a job's script one tick on; answers whether it has ended. */
-function advance(job: MockJob): boolean {
+function advance(job: MockJob, task?: MockTask): boolean {
   if (replaying !== null) {
     replaying += 9000;
   }
@@ -186,7 +202,11 @@ function advance(job: MockJob): boolean {
     }
     case 'answer':
       if (job.elapsed >= beat.ticks) {
-        job.messages.push({ role: 'tool', tool_call_id: beat.id, content: beat.content });
+        const content =
+          beat.effect !== undefined && task !== undefined
+            ? applyEffect(task, beat.effect)
+            : beat.content;
+        job.messages.push({ role: 'tool', tool_call_id: beat.id, content });
         next(job);
       }
       break;
@@ -200,8 +220,68 @@ function next(job: MockJob) {
 }
 
 /** Plays a job to its end at once, for the samples' history. */
-function finish(job: MockJob): MockJob {
-  while (!advance(job)) {
+const hex = () =>
+  Array.from(crypto.getRandomValues(new Uint8Array(20)), (byte) =>
+    byte.toString(16).padStart(2, '0'),
+  ).join('');
+
+let pullRequestCount = 140;
+
+/** Pushes to a repository's branch, or runs its CI, as a tool of the agent's does; answers what happened. */
+function applyEffect(task: MockTask, effect: Effect): string {
+  const repository = task.repositories.find(({ name }) => name === effect.repository);
+  if (repository === undefined) {
+    return 'There is no such repository.';
+  }
+  if (effect.kind === 'push') {
+    repository.headSha = hex();
+    repository.checks = 'running';
+    const short = repository.headSha.slice(0, 7);
+    if (repository.number == null) {
+      repository.number = pullRequestCount += 1;
+      repository.pullRequestUrl = `https://github.com/${repository.name}/pull/${repository.number}`;
+      repository.draft = true;
+      repository.title = task.title;
+      return `Pushed ${short} to ${task.branch}. Opened draft pull request #${repository.number}; CI started.`;
+    }
+    return `Pushed ${short} to ${task.branch}; draft pull request #${repository.number} updated. CI started.`;
+  }
+  repository.checks = effect.passed ? 'passed' : 'failed';
+  return effect.passed
+    ? 'CI passed: build ✓ test ✓ lint ✓'
+    : `CI failed: build ✓ test ✓ lint ✗\n\n${effect.failure ?? ''}`;
+}
+
+/** Records the repositories' heads as the task's next revision, once its agent's work is done. */
+function snapshot(task: MockTask): number {
+  const previous = task.revisions.at(-1);
+  const number = task.revisions.length + 1;
+  task.revisions.push({
+    number,
+    createdAt: now(),
+    repositories: task.repositories.flatMap((repository) =>
+      repository.number == null || repository.headSha == null
+        ? []
+        : [
+            {
+              name: repository.name,
+              number: repository.number,
+              url: repository.pullRequestUrl!,
+              sha: repository.headSha,
+              checks: repository.checks ?? 'passed',
+              previousSha:
+                previous?.repositories.find(({ name }) => name === repository.name)?.sha ?? null,
+            },
+          ],
+    ),
+  });
+  return number;
+}
+
+const latestRevision = (task: MockTask) => task.revisions.at(-1)?.number ?? null;
+
+function finish(job: MockJob, task?: MockTask): MockJob {
+  while (!advance(job, task)) {
     // Played
   }
   return job;
@@ -218,7 +298,24 @@ const repoNames = (task: MockTask) => task.repositories.map(({ name }) => name);
 
 function startWork(task: MockTask, start: string, trigger: JobTrigger = 'start') {
   task.stage = 'work';
-  task.jobs.push(newJob('work', start, workScript(task.title, repoNames(task)), trigger));
+  const ciFailsOnce = task.flakyCi === true;
+  task.flakyCi = false;
+  const job = newJob(
+    'work',
+    start,
+    workScript(task.title, repoNames(task), { ciFailsOnce }),
+    trigger,
+  );
+  job.revision = latestRevision(task);
+  task.jobs.push(job);
+}
+
+/** Has the agent answer the person's question about the revision under review, changing nothing. */
+function startQuestion(task: MockTask, question: string) {
+  const revision = latestRevision(task) ?? 1;
+  const job = newJob('work', question, questionScript(question, revision), 'question');
+  job.revision = revision;
+  task.jobs.push(job);
 }
 
 function startReview(task: MockTask) {
@@ -233,11 +330,14 @@ function startReview(task: MockTask) {
       'submitted',
     ),
   );
+  task.jobs.at(-1)!.revision = latestRevision(task);
 }
 
 function startPublish(task: MockTask, trigger: JobTrigger = 'submitted') {
   task.stage = 'publish';
-  task.jobs.push(newJob('publish', null, publishScript(), trigger));
+  const job = newJob('publish', null, publishScript(), trigger);
+  job.revision = latestRevision(task);
+  task.jobs.push(job);
 }
 
 /** What comes after a review by the person, or none. */
@@ -261,10 +361,15 @@ function onDone(state: State, task: MockTask, job: MockJob) {
       if (job.asks === true) {
         return;
       }
+      if (job.trigger === 'question') {
+        task.stage = 'human_review';
+        return;
+      }
       for (const repository of task.repositories) {
         repository.title = task.title;
         repository.description = `${task.title}.\n\nThe tests cover the new case.`;
       }
+      job.produced = snapshot(task);
       afterReviews(task, false);
       break;
     case 'review':
@@ -280,6 +385,9 @@ function onDone(state: State, task: MockTask, job: MockJob) {
       break;
     case 'publish':
       task.stage = 'published';
+      for (const repository of task.repositories) {
+        repository.draft = false;
+      }
       task.repositories.forEach((repository, index) => {
         repository.pullRequestUrl ??= `https://github.com/${repository.name}/pull/${100 + index + task.title.length}`;
       });
@@ -319,7 +427,7 @@ function tick(state: State): boolean {
       continue;
     }
     changed = true;
-    if (advance(job)) {
+    if (advance(job, task)) {
       onDone(state, task, job);
     }
   }
@@ -347,6 +455,7 @@ function sampleTask(
     repositories: repositories.map((name) => ({ name })),
     dependsOn: (options.dependsOn ?? []).map(({ id: dependency }) => dependency),
     jobs: [],
+    revisions: [],
   };
   cycle.tasks.push(task.id);
   return task;
@@ -366,12 +475,12 @@ function playOn(state: State, task: MockTask, stage: Stage, ticks = 0) {
       startPublish(task, 'approved');
       continue;
     }
-    finish(job);
+    finish(job, task);
     onDone(state, task, job);
   }
   const job = latest(task);
   for (let index = 0; index < ticks && job !== undefined; index += 1) {
-    advance(job);
+    advance(job, task);
   }
 }
 
@@ -475,8 +584,12 @@ function samples(): State {
       { aiReview: true, dependsOn: [tokens] },
     ),
   );
+  settings.flakyCi = true;
   playTo(state, settings, 'human_review');
-  // A round of the person's review: they asked for a change, which went through the AI again
+  // A round of the person's review: a question first, then a change, which went through the AI again
+  startQuestion(settings, 'Is there a test for each section saving on its own?');
+  finish(latest(settings)!, settings);
+  onDone(state, settings, latest(settings)!);
   startWork(
     settings,
     'Looks good overall. Two things:\n\n- Headings in **sentence case** (\u201cNotification settings\u201d, not \u201cNotification Settings\u201d).\n- The Billing section should stay collapsed by default: most people never open it.',
@@ -511,6 +624,7 @@ function samples(): State {
     ),
   );
   export_.picky = true;
+  export_.flakyCi = true;
   playTo(state, export_, 'ai_review');
   // Its first AI review asks for changes, which the agent is working on
   playOn(state, export_, 'work', 12);
@@ -527,7 +641,7 @@ function samples(): State {
   const failed = latest(rateLimit)!;
   failed.fails = 'The sandbox ran out of memory running the tests.';
   failed.script = failed.script.slice(0, 6);
-  finish(failed);
+  finish(failed, rateLimit);
   add(
     sampleTask(
       current,
@@ -577,7 +691,7 @@ function samples(): State {
         'Before I go on, one question: should passkeys replace the "remember me" cookie, or live next to it? Replacing it signs everyone out once; keeping both means two ways to stay signed in. I\u2019d replace it, but it\u2019s your call.',
     },
   ];
-  finish(asking);
+  finish(asking, passkeys);
 
   // A draft of the next cycle
   const draft: MockCycle = { id: id(), number: 3, state: 'draft', tasks: [] };
@@ -646,6 +760,8 @@ const jobOf = (job: MockJob): Job => ({
   trigger: job.trigger,
   startedAt: job.startedAt,
   endedAt: job.endedAt,
+  revision: job.revision,
+  produced: job.produced,
 });
 
 const summaryOf = (cycle: MockCycle): CycleSummary => ({
@@ -836,6 +952,7 @@ export function addTask(cycleId: string, form: TaskForm): Result<{ id: string }>
     repositories: draft.value.repositories.map((name) => ({ name })),
     dependsOn: [],
     jobs: [],
+    revisions: [],
   };
   state.tasks[task.id] = task;
   cycle.tasks.push(task.id);
@@ -936,6 +1053,7 @@ export function getTask(taskId: string): Result<Task> {
       .filter((other) => other.dependsOn.includes(task.id))
       .map(link),
     jobs: task.jobs.map(jobOf),
+    revisions: task.revisions,
   });
 }
 
@@ -954,7 +1072,11 @@ function idleTask(taskId: string): Result<MockTask> {
   return ok(task);
 }
 
-export function sendFeedback(taskId: string, content: string): Result<void> {
+export function sendFeedback(
+  taskId: string,
+  content: string,
+  kind: 'changes' | 'question' = 'changes',
+): Result<void> {
   if (content.trim() === '') {
     return fail(400, 'Describe what to do');
   }
@@ -966,6 +1088,10 @@ export function sendFeedback(taskId: string, content: string): Result<void> {
     return fail(409, 'The task can’t do that now');
   }
   const stage = task.value.stage;
+  if (kind === 'question' && stage === 'human_review') {
+    startQuestion(task.value, content.trim());
+    return saved(undefined);
+  }
   startWork(
     task.value,
     content.trim(),

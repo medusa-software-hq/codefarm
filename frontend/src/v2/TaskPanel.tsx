@@ -28,10 +28,13 @@ type AiRound = { readonly review: Job; readonly responses: Job[] };
  * for and the agent's work on it, their approval, or nothing yet.
  */
 type HumanRound = {
+  readonly revision: number | null;
   readonly submitted: Job | undefined;
-  readonly feedback?: Job;
+  /** The person's questions, each the agent's answer to it, which keep the round open. */
+  readonly questions: Job[];
+  feedback?: Job;
   readonly responses: Job[];
-  readonly approved?: Job;
+  approved?: Job;
 };
 
 /** A task's jobs, sorted into the timeline's sections by what started each. */
@@ -51,6 +54,20 @@ function timelineOf(task: Task): Timeline {
   };
   let bucket = timeline.initial;
   let lastWork: Job | undefined;
+  let open: HumanRound | null = null;
+  const latestRevision = () => task.revisions?.at(-1)?.number ?? null;
+  const openRound = (): HumanRound => {
+    open ??= {
+      revision: lastWork?.produced ?? latestRevision(),
+      submitted: lastWork,
+      questions: [],
+      responses: [],
+    };
+    if (!timeline.you.includes(open)) {
+      timeline.you.push(open);
+    }
+    return open;
+  };
   for (const job of task.jobs) {
     if (job.kind === 'review') {
       const round = { review: job, responses: [] };
@@ -58,12 +75,17 @@ function timelineOf(task: Task): Timeline {
       bucket = round.responses;
     } else if (job.kind === 'publish') {
       if (job.trigger === 'approved' && timeline.publish.length === 0) {
-        timeline.you.push({ submitted: lastWork, responses: [], approved: job });
+        openRound().approved = job;
+        open = null;
       }
       timeline.publish.push(job);
+    } else if (job.trigger === 'question') {
+      openRound().questions.push(job);
     } else if (job.trigger === 'human_review') {
-      const round = { submitted: lastWork, feedback: job, responses: [job] };
-      timeline.you.push(round);
+      const round = openRound();
+      round.feedback = job;
+      round.responses.push(job);
+      open = null;
       bucket = round.responses;
       lastWork = job;
     } else {
@@ -72,7 +94,7 @@ function timelineOf(task: Task): Timeline {
     }
   }
   if (task.stage === 'human_review') {
-    timeline.you.push({ submitted: lastWork, responses: [] });
+    openRound();
   }
   return timeline;
 }
@@ -135,7 +157,7 @@ function sectionsOf(task: Task, timeline: Timeline, cycle: Cycle) {
       if (round.approved !== undefined) {
         tone = 'done';
       } else if (round.feedback === undefined) {
-        tone = 'attention';
+        tone = isLive(round.questions.at(-1)) ? 'running' : 'attention';
       } else {
         tone = round.responses.at(-1) === lastJob ? toneOfJobs(round.responses) : 'done';
       }
@@ -163,6 +185,9 @@ function currentSection(task: Task, timeline: Timeline): SectionId {
     return 'ai';
   }
   const last = task.jobs.at(-1);
+  if (last?.trigger === 'question') {
+    return 'you';
+  }
   if (last?.trigger === 'ai_review') {
     return 'ai';
   }
@@ -259,7 +284,6 @@ export function TaskPanel({
             )}
           </div>
           <h2>{task.title}</h2>
-          <PullRequests task={task} />
         </div>
         <button className="v2-icon-button" onClick={onClose} title="Close (Esc)">
           ×
@@ -338,43 +362,6 @@ export function TaskPanel({
         />
       )}
     </aside>
-  );
-}
-
-/** The task's pull requests, one per repository, under its title: they're its outcome. */
-function PullRequests({ task }: { readonly task: Task }) {
-  return (
-    <div className="v2-pr-row">
-      {task.repositories.map((repository) =>
-        repository.pullRequestUrl ? (
-          <a
-            key={repository.name}
-            className="v2-pr published"
-            href={repository.pullRequestUrl}
-            target="_blank"
-            rel="noreferrer"
-            title={repository.title ?? repository.name}
-          >
-            <span className="v2-pr-icon">⇡</span>
-            {shortName(repository.name)} #{repository.pullRequestUrl.split('/').at(-1)} ↗
-          </a>
-        ) : (
-          <span
-            key={repository.name}
-            className={`v2-pr${repository.title ? ' submitted' : ''}`}
-            title={
-              repository.title
-                ? `Submitted: ${repository.title}. Its pull request opens once it's published.`
-                : 'Nothing submitted yet'
-            }
-          >
-            <span className="v2-pr-icon">{repository.title ? '◐' : '○'}</span>
-            {shortName(repository.name)}
-            <span className="v2-pr-state">{repository.title ? 'submitted' : 'no PR yet'}</span>
-          </span>
-        ),
-      )}
-    </div>
   );
 }
 
@@ -539,7 +526,7 @@ function WorkLog({
                 <div className="v2-bubble-who">You · {time(job.startedAt)}</div>
                 <Markdown text={job.messages[0]?.content ?? ''} />
               </div>
-            ) : job.kind === 'review' ? (
+            ) : job.trigger === 'question' ? null : job.kind === 'review' ? (
               <div className="v2-chat-divider">Reviewer started · {time(job.startedAt)}</div>
             ) : (
               <div className="v2-chat-divider">
@@ -554,6 +541,11 @@ function WorkLog({
             {job.partial && <Markdown className="v2-said streaming" text={job.partial} />}
             {job.step && <p className="v2-step">{job.step}…</p>}
             {job.state === 'cancelled' && <div className="v2-chat-divider">Stopped</div>}
+            {job.produced != null && (
+              <div className="v2-chat-divider done">
+                ◆ Revision {job.produced} · CI green, sent to review
+              </div>
+            )}
             {job.error && (
               <div className="v2-chat-error">
                 <span>{job.error}</span>
@@ -669,6 +661,7 @@ function AiReview({
   return (
     <>
       <Rounds count={rounds.length} index={index} onIndex={setIndex} />
+      <RevisionView task={task} number={review.revision} />
       <article
         className={`v2-review ${reviewing ? 'running' : review.approved === false ? 'changes' : review.state === 'failed' ? 'failed' : 'approved'}`}
       >
@@ -754,20 +747,27 @@ function YourReview({
   }
   const open =
     index === rounds.length - 1 && task.stage === 'human_review' && round.feedback === undefined;
+  const answering = isLive(round.questions.at(-1));
   const summary = lastWords(round.submitted);
-  const aiVerdict = [...ai].reverse().find((candidate) => candidate.review.approved === true);
-  const send = () =>
+  const aiVerdict = [...ai]
+    .reverse()
+    .find(
+      (candidate) =>
+        candidate.review.approved === true && candidate.review.revision === round.revision,
+    );
+  const send = (kind: 'changes' | 'question') =>
     void act(async () => {
-      await sendFeedback(task.id, reply);
+      await sendFeedback(task.id, reply, kind);
       setReply('');
     });
 
   return (
     <>
       <Rounds count={rounds.length} index={index} onIndex={setIndex} />
+      <RevisionView task={task} number={round.revision} />
       <article className="v2-submitted">
         <header>
-          <span className="v2-review-verdict">Submitted for your review</span>
+          <span className="v2-review-verdict">The agent’s summary</span>
           <span className="v2-muted">{time(round.submitted?.endedAt)}</span>
         </header>
         {summary !== null && <Markdown text={summary} />}
@@ -778,10 +778,22 @@ function YourReview({
         )}
       </article>
 
+      {round.questions.map((question, position) => (
+        <div key={position} className="v2-chat">
+          <div className="v2-bubble you">
+            <div className="v2-bubble-who">You asked · {time(question.startedAt)}</div>
+            <Markdown text={question.messages[0]?.content ?? ''} />
+          </div>
+          <WorkLog jobs={[question]} latest={latest} task={task} act={act} />
+        </div>
+      ))}
+
       {round.feedback !== undefined && (
         <div className="v2-chat">
-          <div className="v2-bubble you">
-            <div className="v2-bubble-who">You · {time(round.feedback.startedAt)}</div>
+          <div className="v2-bubble you changes">
+            <div className="v2-bubble-who">
+              You requested changes · {time(round.feedback.startedAt)}
+            </div>
             <Markdown text={round.feedback.messages[0]?.content ?? ''} />
           </div>
           <WorkLog jobs={round.responses} latest={latest} task={task} act={act} />
@@ -790,34 +802,45 @@ function YourReview({
 
       {round.approved !== undefined && (
         <div className="v2-chat-divider done">
-          ✓ You approved it · {time(round.approved.startedAt)}
+          ✓ You approved revision {round.revision} · {time(round.approved.startedAt)}
         </div>
       )}
 
-      {open && (
+      {open && !answering && (
         <div className="v2-composer attention">
           <div className="v2-composer-hint">
-            Your turn: approve it, or tell the agent what to change
+            Your turn: ask a question, request changes, or approve revision {round.revision}
           </div>
           <textarea
             rows={4}
-            placeholder="Ask for changes, or ask the agent a question… (Markdown)"
+            placeholder="Write a question or the changes you want… (Markdown)"
             value={reply}
             onChange={(event) => setReply(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && reply.trim()) {
-                send();
-              }
-            }}
           />
           <div className="v2-composer-actions">
-            <button disabled={!reply.trim()} onClick={send}>
-              Send to the agent
+            <button
+              disabled={!reply.trim()}
+              onClick={() => send('question')}
+              title="The agent answers without changing anything; the round stays open"
+            >
+              ? Ask
+            </button>
+            <button
+              disabled={!reply.trim()}
+              onClick={() => send('changes')}
+              title="Closes this round: the agent makes a new revision"
+            >
+              ✎ Request changes
             </button>
             <span className="v2-spacer" />
             <button className="primary" onClick={() => void act(() => approve(task.id))}>
               ✓ Approve and publish
             </button>
+          </div>
+          <div className="v2-composer-note">
+            A question keeps this round open and changes nothing. A change request closes it: the
+            agent makes revision {(round.revision ?? 0) + 1}
+            {task.aiReview ? ', which the AI reviews before it comes back to you' : ''}.
           </div>
         </div>
       )}
@@ -840,7 +863,7 @@ function Publish({
     return (
       <article className="v2-review approved">
         <header>
-          <span className="v2-review-verdict">Published</span>
+          <span className="v2-review-verdict">Published: out of draft</span>
           <span className="v2-muted">{time(job.endedAt)}</span>
         </header>
         <ul className="v2-prs">
@@ -855,7 +878,9 @@ function Publish({
             </li>
           ))}
         </ul>
-        <p className="v2-muted">Merge the pull requests on GitHub.</p>
+        <p className="v2-muted">
+          The draft pull requests were marked ready for review. Merge them on GitHub.
+        </p>
       </article>
     );
   }
@@ -866,7 +891,7 @@ function Publish({
           <span className="v2-review-verdict">Publishing…</span>
           <span className="v2-muted">{time(job.startedAt)}</span>
         </header>
-        <p className="v2-live">{job.step ?? 'Opening pull requests'}…</p>
+        <p className="v2-live">Marking the draft pull requests ready for review…</p>
       </article>
     );
   }
@@ -888,7 +913,7 @@ function Publish({
   }
   return (
     <div className="v2-empty small">
-      Not published yet.{' '}
+      Not published yet: the pull requests are drafts.{' '}
       {task.humanReview
         ? 'It’s published once you approve it.'
         : 'It’s published once the reviews pass.'}
@@ -912,10 +937,155 @@ function MessageView({
   return (
     <>
       {message.content && <Markdown className="v2-said" text={message.content} />}
-      {message.tool_calls?.map((call) => (
-        <ToolView key={call.id} call={call} result={results.get(call.id)} />
-      ))}
+      {message.tool_calls?.map((call) =>
+        call.function.name === 'push' || call.function.name === 'wait_for_checks' ? (
+          <EventView key={call.id} call={call} result={results.get(call.id)} />
+        ) : (
+          <ToolView key={call.id} call={call} result={results.get(call.id)} />
+        ),
+      )}
     </>
+  );
+}
+
+/**
+ * A push, or a wait for CI, as an event on the timeline rather than a tool call: the pull request
+ * opened or updated, the commit, and how CI went.
+ */
+function EventView({
+  call,
+  result,
+}: {
+  readonly call: ToolCall;
+  readonly result: string | undefined;
+}) {
+  let repository = '';
+  try {
+    repository = (JSON.parse(call.function.arguments) as { repository?: string }).repository ?? '';
+  } catch {
+    // As it came
+  }
+  if (call.function.name === 'push') {
+    const sha = /Pushed (\w+)/.exec(result ?? '')?.[1];
+    const opened = /Opened draft pull request #(\d+)/.exec(result ?? '')?.[1];
+    const updated = /draft pull request #(\d+) updated/.exec(result ?? '')?.[1];
+    const number = opened ?? updated;
+    return (
+      <div className={`v2-event ${result === undefined ? 'running' : opened ? 'opened' : 'push'}`}>
+        <span className="v2-event-icon">{opened ? '⇡' : '↑'}</span>
+        <span>
+          {result === undefined ? (
+            <>
+              Pushing to <strong>{shortName(repository)}</strong>…
+            </>
+          ) : (
+            <>
+              {opened ? 'Opened draft PR ' : 'Pushed to '}
+              <a
+                href={`https://github.com/${repository}/pull/${number}`}
+                target="_blank"
+                rel="noreferrer"
+              >
+                {shortName(repository)} #{number}
+              </a>
+            </>
+          )}
+        </span>
+        {sha && <code className="v2-sha">{sha}</code>}
+      </div>
+    );
+  }
+  const passed = result?.startsWith('CI passed');
+  const failure = result?.split('\n\n')[1];
+  return (
+    <div
+      className={`v2-event ci ${result === undefined ? 'running' : passed ? 'passed' : 'failed'}`}
+    >
+      <span className="v2-event-icon">
+        {result === undefined ? <span className="v2-spinner" /> : passed ? '✓' : '✗'}
+      </span>
+      <span>
+        CI {result === undefined ? 'running' : passed ? 'passed' : 'failed'} on{' '}
+        <strong>{shortName(repository)}</strong>
+        {failure && <code className="v2-event-detail">{failure}</code>}
+      </span>
+    </div>
+  );
+}
+
+/**
+ * A revision: what a review round looks at, one row per repository, with its pull request, the
+ * commit, how CI went, and what changed since the revision before.
+ */
+function RevisionView({
+  task,
+  number,
+}: {
+  readonly task: Task;
+  readonly number: number | null | undefined;
+}) {
+  const revision = task.revisions?.find((candidate) => candidate.number === number);
+  if (revision === undefined) {
+    return null;
+  }
+  return (
+    <div className="v2-revision">
+      <div className="v2-revision-head">
+        <span>
+          Reviewed state · <strong>revision {revision.number}</strong>
+        </span>
+        <span className="v2-muted">{time(revision.createdAt)}</span>
+      </div>
+      <table>
+        <tbody>
+          {revision.repositories.map((repository) => (
+            <tr key={repository.name}>
+              <td className="v2-revision-repo">{shortName(repository.name)}</td>
+              <td>
+                <a href={repository.url} target="_blank" rel="noreferrer">
+                  #{repository.number}
+                </a>
+              </td>
+              <td>
+                <a
+                  href={`${repository.url}/commits/${repository.sha}`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  <code className="v2-sha">{repository.sha.slice(0, 7)}</code>
+                </a>
+              </td>
+              <td>
+                <span className={`v2-ci ${repository.checks}`}>
+                  {repository.checks === 'passed'
+                    ? '✓ CI'
+                    : repository.checks === 'failed'
+                      ? '✗ CI'
+                      : '… CI'}
+                </span>
+              </td>
+              <td className="v2-revision-diff">
+                {repository.previousSha === null ? (
+                  <a href={`${repository.url}/files`} target="_blank" rel="noreferrer">
+                    Full diff ↗
+                  </a>
+                ) : repository.previousSha === repository.sha ? (
+                  <span className="v2-muted">unchanged</span>
+                ) : (
+                  <a
+                    href={`https://github.com/${repository.name}/compare/${repository.previousSha}...${repository.sha}`}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Δ since rev. {revision.number - 1} ↗
+                  </a>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 

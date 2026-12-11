@@ -31,6 +31,7 @@ export type Status = {
 const running = (state: JobState | null | undefined) => state === 'queued' || state === 'running';
 
 const movingLabels: Partial<Record<Stage, string>> = {
+  human_review: 'Answering your question',
   work: 'Agent working',
   ai_review: 'AI reviewing',
   publish: 'Publishing',

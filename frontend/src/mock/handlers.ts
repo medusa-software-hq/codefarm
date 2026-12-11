@@ -43,8 +43,8 @@ export const handlers = [
     return answer(store.setDependencies(param(params['id']), body.dependsOn));
   }),
   http.post('/api/tasks/:id/feedback', async ({ params, request }) => {
-    const body = (await request.json()) as { content: string };
-    return answer(store.sendFeedback(param(params['id']), body.content), 202);
+    const body = (await request.json()) as { content: string; kind?: 'changes' | 'question' };
+    return answer(store.sendFeedback(param(params['id']), body.content, body.kind), 202);
   }),
   http.post('/api/tasks/:id/retry', ({ params }) => answer(store.retry(param(params['id'])), 202)),
   http.post('/api/tasks/:id/approve', ({ params }) =>
