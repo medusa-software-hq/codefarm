@@ -3,6 +3,7 @@ package software.medusa.codefarm.backend.service
 import io.micronaut.core.type.Argument
 import io.micronaut.http.HttpRequest
 import io.micronaut.http.HttpStatus
+import io.micronaut.http.MutableHttpRequest
 import io.micronaut.http.client.exceptions.HttpClientResponseException
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -23,7 +24,7 @@ class ApiKeysTest {
   @AfterAll fun stopService() = service.close()
 
   /** A request through IAP, as it names the person [id]. */
-  private fun <T : Any> HttpRequest<T>.signedIn(id: String) =
+  private fun <T : Any> MutableHttpRequest<T>.signedIn(id: String): MutableHttpRequest<T> =
       header(iapUserIdHeader, "accounts.google.com:$id")
           .header(iapUserEmailHeader, "accounts.google.com:$id@example.com")
 
@@ -144,8 +145,9 @@ class ApiKeysTest {
         refusal {
           service.apiClient
               .toBlocking()
-              .exchange<Any, Any>(
-                  HttpRequest.POST("/impl/api/api-keys", mapOf("name" to "more")).bearerAuth(key)
+              .exchange(
+                  HttpRequest.POST("/impl/api/api-keys", mapOf("name" to "more")).bearerAuth(key),
+                  String::class.java,
               )
         },
     )
