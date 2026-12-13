@@ -30,7 +30,7 @@ spec:
           env:
             # Which its logs name their traces by
             - name: GOOGLE_CLOUD_PROJECT
-              value: codefarm-gen2-p-TODO
+              value: codefarm-gen2-p-1812c2
           resources:
             requests:
               cpu: 25m
