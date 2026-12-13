@@ -1,6 +1,5 @@
 package software.medusa.codefarm.backend.service
 
-import io.micronaut.http.HttpMethod
 import io.micronaut.http.HttpRequest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -19,10 +18,8 @@ class ServiceTest {
   }
 
   @Test
-  fun `greets by QUERY`() {
-    val request =
-        HttpRequest.create<SayHelloRequest>(HttpMethod.QUERY, "/api/sayHello")
-            .body(SayHelloRequest(name = "Jakub"))
+  fun `greets`() {
+    val request = HttpRequest.POST("/api/sayHello", SayHelloRequest(name = "Jakub"))
     val response = service.client.toBlocking().retrieve(request, SayHelloResponse::class.java)
     assertEquals(SayHelloResponse(message = "Hello, Jakub, from Codefarm gen2"), response)
   }

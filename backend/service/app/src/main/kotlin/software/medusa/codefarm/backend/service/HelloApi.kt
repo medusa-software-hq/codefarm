@@ -2,7 +2,7 @@ package software.medusa.codefarm.backend.service
 
 import io.micronaut.http.annotation.Body
 import io.micronaut.http.annotation.Controller
-import io.micronaut.http.annotation.Query
+import io.micronaut.http.annotation.Post
 import io.micronaut.serde.annotation.Serdeable
 
 /** Whom to greet. */
@@ -12,13 +12,14 @@ import io.micronaut.serde.annotation.Serdeable
 @Serdeable data class SayHelloResponse(val message: String)
 
 /**
- * The API is RPC: each method is a path of its own under `/api`, called with its arguments as a
- * JSON body, by `QUERY` if it only reads, or by `POST` if it changes anything.
+ * The API is RPC: each method is a path of its own under `/api`, called by `POST` with its
+ * arguments as a JSON body; `QUERY` would suit methods that only read, but the load balancer
+ * doesn't pass it on.
  */
 @Controller("/api")
 class HelloApi {
   /** Greets [SayHelloRequest.name], to show the frontend reaches the service. */
-  @Query("/sayHello")
+  @Post("/sayHello")
   fun sayHello(@Body request: SayHelloRequest): SayHelloResponse =
       SayHelloResponse(message = "Hello, ${request.name}, from Codefarm gen2")
 }
