@@ -22,6 +22,10 @@ Codefarm is served at `https://codefarm-gen2.internal.medusa.software`, behind I
 - The **service** (`backend/service`) answers the API. It's an image of its own, built with Jib.
 - The **frontend** (`frontend`) is a React app built with Vite, served by nginx from an image of its own.
 
+## Deployment
+
+Each push to `trunk/gen2` is checked, then deployed by [the Deploy workflow](.github/workflows/deploy.yml), as `deployer@` of gen2's production project, which codefarm-gen2-infra declares. It pushes both images to gen2's Artifact Registry, pins them by digest in the manifests under `deploy/`, applies those with Kustomize in the `codefarm-gen2-production` namespace, and waits for the rollout. What runs in the namespace (Deployments, Services, the HTTPRoute and its IAP and health-check policies) is declared here; codefarm-gen2-infra and organization-infra provision what lasts around it.
+
 ## Modules
 
 A folder under `backend` is either a module, with `src`, or a group of modules, never both.

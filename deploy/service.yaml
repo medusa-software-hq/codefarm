@@ -1,0 +1,61 @@
+# The service, which answers the API, from the image Jib builds
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: service
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: service
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: service
+  template:
+    metadata:
+      labels:
+        app: service
+    spec:
+      serviceAccountName: service
+      containers:
+        - name: service
+          # CI sets the image it pushed, by digest
+          image: service
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            # Which its logs name their traces by
+            - name: GOOGLE_CLOUD_PROJECT
+              value: codefarm-gen2-p-TODO
+          resources:
+            requests:
+              cpu: 25m
+              memory: 384Mi
+            limits:
+              memory: 512Mi
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: service
+spec:
+  selector:
+    app: service
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
