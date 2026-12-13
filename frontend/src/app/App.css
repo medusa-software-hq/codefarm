@@ -1,0 +1,43 @@
+.app {
+  display: grid;
+  grid-template-columns: 236px minmax(0, 1fr) auto;
+  height: 100dvh;
+}
+
+.app-main {
+  min-width: 0;
+  overflow: auto;
+}
+
+/* The heading of every page in the main column */
+.page-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+  padding: 18px 24px 12px;
+}
+
+/* What a running job is doing, on one line */
+.live-line {
+  font: 12px var(--mono);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.toast {
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  z-index: 20;
+  transform: translateX(-50%);
+  max-width: min(640px, 90vw);
+  padding: 8px 14px;
+  border-radius: var(--radius);
+  background: var(--text);
+  color: white;
+  cursor: pointer;
+}

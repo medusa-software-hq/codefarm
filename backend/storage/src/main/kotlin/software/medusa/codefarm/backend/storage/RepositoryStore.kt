@@ -4,8 +4,23 @@ import io.micronaut.serde.annotation.Serdeable
 import java.sql.Connection
 import javax.sql.DataSource
 
-/** A repository Codefarm's tasks may work on, as `owner/name` on GitHub. */
-@Serdeable data class Repository(val name: String)
+/**
+ * A repository Codefarm's tasks may work on, as `owner/name` on GitHub, and whether a task that
+ * wasn't published works on it, in a cycle that isn't past, so it can't be taken off the list.
+ */
+@Serdeable data class Repository(val name: String, val inUse: Boolean)
+
+/**
+ * A query of the tasks that weren't published and work on the repository [name], an SQL expression,
+ * in cycles that aren't past.
+ */
+private fun usersOf(name: String) =
+    """
+    SELECT t.title, t.created_at FROM tasks t
+    JOIN task_repositories r ON r.task_id = t.id
+    JOIN cycles c ON c.id = t.cycle_id
+    WHERE lower(r.repository) = lower($name) AND t.stage <> 'published' AND c.state <> 'past'
+    """
 
 /** What came of changing the list of repositories. */
 sealed interface RepositoryResult {
@@ -24,8 +39,13 @@ sealed interface RepositoryResult {
 class RepositoryStore(private val dataSource: DataSource) {
   /** The repositories, by name. */
   fun list(): List<Repository> = dataSource.transaction { connection ->
-    connection.query("SELECT name FROM repositories ORDER BY lower(name)") {
-      Repository(it.getString(1))
+    connection.query(
+        """
+        SELECT l.name, EXISTS (${usersOf("l.name")}) AS in_use
+        FROM repositories l ORDER BY lower(l.name)
+        """
+    ) {
+      Repository(it.getString("name"), it.getBoolean("in_use"))
     }
   }
 
@@ -53,13 +73,7 @@ class RepositoryStore(private val dataSource: DataSource) {
             .singleOrNull() ?: return@transaction RepositoryResult.NotFound
     val users =
         connection.query(
-            """
-            SELECT DISTINCT t.title, t.created_at FROM tasks t
-            JOIN task_repositories r ON r.task_id = t.id
-            JOIN cycles c ON c.id = t.cycle_id
-            WHERE lower(r.repository) = lower(?) AND t.stage <> 'published' AND c.state <> 'past'
-            ORDER BY t.created_at
-            """,
+            "SELECT DISTINCT * FROM (${usersOf("?")}) u ORDER BY u.created_at",
             listed,
         ) {
           it.getString(1)

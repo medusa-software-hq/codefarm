@@ -1,0 +1,32 @@
+.tip-anchor {
+  display: inline-flex;
+}
+
+.tip {
+  z-index: 1000;
+  width: max-content;
+  max-width: 280px;
+  padding: 8px 11px;
+  border-radius: var(--radius);
+  background: var(--text);
+  font-size: 12px;
+  line-height: 1.45;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.18);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  pointer-events: none;
+}
+
+.tip-arrow {
+  fill: var(--text);
+}
+
+.tip-title {
+  font-weight: 650;
+  color: white;
+}
+
+.tip-text {
+  color: #d6d4cd;
+}

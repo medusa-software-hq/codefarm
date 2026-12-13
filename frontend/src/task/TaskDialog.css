@@ -1,0 +1,60 @@
+.task-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.task-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.task-field input,
+.task-field textarea {
+  font-weight: 400;
+}
+
+.task-field textarea {
+  font: 13px/1.5 var(--mono);
+}
+
+.task-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 400;
+}
+
+.pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pill {
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 400;
+  padding: 3px 10px;
+}
+
+.pill.on,
+.pill.on:hover:not(:disabled) {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.pill:disabled {
+  cursor: not-allowed;
+}
+
+.task-dialog-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}

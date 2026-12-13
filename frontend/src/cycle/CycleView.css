@@ -1,0 +1,339 @@
+.cycle {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+.cycle-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+}
+
+.cycle-title h1,
+.cycle-progress {
+  white-space: nowrap;
+}
+
+.cycle-state {
+  display: inline-flex;
+  justify-content: center;
+  width: 84px;
+  cursor: help;
+}
+
+.cycle-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.cycle-progress .progress {
+  width: 120px;
+}
+
+.cycle-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cycle-toolbar {
+  min-height: 51px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 24px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.cycle-filter {
+  width: 260px;
+}
+
+/* Run and stop, as a media player's */
+
+.transport {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  color: white;
+  transition:
+    background 0.15s,
+    transform 0.1s,
+    box-shadow 0.15s;
+}
+
+.transport svg {
+  width: 22px;
+  height: 22px;
+  fill: currentColor;
+}
+
+.transport.run {
+  background: var(--done);
+  box-shadow: 0 2px 6px rgb(21 128 61 / 0.35);
+}
+
+.transport.run:hover:not(:disabled) {
+  background: #116b32;
+  border: none;
+}
+
+.transport.stop {
+  background: var(--text);
+  box-shadow: 0 0 0 4px rgb(37 99 235 / 0.18);
+  animation: transport-ring 2s ease-in-out infinite;
+}
+
+.transport.stop:hover:not(:disabled) {
+  background: var(--failed);
+  border: none;
+}
+
+.transport:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.transport:disabled {
+  background: #d9d7d0;
+  box-shadow: none;
+  opacity: 1;
+}
+
+@keyframes transport-ring {
+  50% {
+    box-shadow: 0 0 0 7px rgb(37 99 235 / 0.08);
+  }
+}
+
+.new-task {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: white;
+}
+
+.new-task:hover:not(:disabled) {
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+}
+
+.new-task:disabled {
+  opacity: 1;
+  background: var(--tag);
+  border-color: var(--line);
+  color: #8a8880;
+  cursor: not-allowed;
+}
+
+.new-task.floating {
+  font-size: 14px;
+  padding: 9px 18px;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.15);
+}
+
+.new-task.floating:disabled {
+  background: var(--surface);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.08);
+}
+
+/* The board: columns aligned as a table's, so headers, hints and first cards line up */
+
+.board {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(240px, 1fr));
+  grid-template-rows: auto auto 1fr;
+  column-gap: 14px;
+  align-items: start;
+  padding: 16px 24px 24px;
+  overflow-x: auto;
+  flex: 1;
+}
+
+.board-column {
+  display: grid;
+  grid-row: span 3;
+  grid-template-rows: subgrid;
+  min-width: 0;
+}
+
+.board-column-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  margin-bottom: 2px;
+  font-weight: 600;
+}
+
+.board-column-hint {
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.board-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.board-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 10px 12px;
+  text-align: left;
+  white-space: normal;
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-card);
+  animation: var(--arrive);
+}
+
+.board-card.selected,
+.board-card.selected:hover:not(:disabled) {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.board-card.waiting {
+  gap: 9px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  animation: var(--wait-in);
+}
+
+.board-card-title {
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+
+.board-card-line {
+  font-size: 12px;
+  color: var(--muted);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.board-column-empty {
+  font-size: 12px;
+  color: var(--muted);
+  padding: 14px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius);
+  text-align: center;
+}
+
+/* The list */
+
+.list {
+  padding: 8px 24px 24px;
+}
+
+.list table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.list th {
+  text-align: left;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  padding: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.list td {
+  padding: 8px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+}
+
+.list-row {
+  cursor: pointer;
+  animation: var(--arrive);
+}
+
+.list-row:hover {
+  background: var(--surface);
+}
+
+.list-row.selected,
+.list-row.selected:hover {
+  background: var(--accent-soft);
+}
+
+.list-group td {
+  font-weight: 600;
+  padding-top: 16px;
+  border-bottom: none;
+}
+
+.list-group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.list-title {
+  font-weight: 500;
+}
+
+.list-now {
+  max-width: 240px;
+}
+
+.list-waiting td {
+  padding-top: 12px;
+  padding-bottom: 12px;
+}
+
+/* The graph */
+
+.cycle-graph {
+  position: relative;
+  flex: 1;
+  min-height: 400px;
+}
+
+.cycle-graph > .react-flow {
+  /* React Flow sets its own position inline, and needs a definite height */
+  position: absolute !important;
+  inset: 0;
+  height: auto !important;
+}
+
+.cycle-graph.waiting {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 70px;
+}
+
+.cycle-graph-new-task {
+  position: absolute;
+  top: 14px;
+  right: 18px;
+  z-index: 5;
+}

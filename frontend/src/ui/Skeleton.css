@@ -1,0 +1,25 @@
+.skeleton {
+  display: inline-block;
+  border-radius: 5px;
+  background: linear-gradient(90deg, #ecebe7 0%, #f5f4f1 50%, #ecebe7 100%);
+  background-size: 200% 100%;
+  vertical-align: middle;
+  animation:
+    var(--wait-in),
+    shimmer 1.3s ease-in-out 250ms infinite;
+}
+
+@keyframes shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+
+.skeleton-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
