@@ -1,5 +1,5 @@
-# Routes gen2's hostname through the shared Gateway: the API to the service, under the path it
-# answers at, and everything else to the frontend; IAP signs people in before either
+# Routes gen2's hostname through the shared Gateway: the API, under /api/, to the service, and
+# everything else to the frontend; IAP signs people in before either
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
@@ -16,12 +16,6 @@ spec:
         - path:
             type: PathPrefix
             value: /api/
-      filters:
-        - type: URLRewrite
-          urlRewrite:
-            path:
-              type: ReplacePrefixMatch
-              replacePrefixMatch: /impl/api/
       backendRefs:
         - name: service
           port: 80

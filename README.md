@@ -13,11 +13,13 @@ task gradle:runService
 task frontend:dev
 ```
 
-The frontend's dev server stands in for the Gateway, forwarding `/api/*` to the service's `/impl/api/*` on port 8080.
+The frontend's dev server stands in for the Gateway, forwarding `/api/*` to the service on port 8080.
 
 ## How it works
 
-Codefarm is served at `https://app.codefarm-gen2.internal.medusa.software`, behind IAP, through the organization's shared Gateway. Paths under `/api/` go to the service, under `/impl/api/`; everything else goes to the frontend.
+Codefarm is served at `https://app.codefarm-gen2.internal.medusa.software`, behind IAP, through the organization's shared Gateway. Paths under `/api/` go to the service; everything else goes to the frontend.
+
+The API is RPC, not REST: each method is a path of its own, like `/api/sayHello`, with no IDs in it, called with its arguments as a JSON body and answering with JSON. A method that only reads is called by `QUERY`, and one that changes anything by `POST`.
 
 - The **service** (`backend/service`) answers the API. It's an image of its own, built with Jib.
 - The **frontend** (`frontend`) is a React app built with Vite, served by nginx from an image of its own.

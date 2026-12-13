@@ -1,5 +1,7 @@
 package software.medusa.codefarm.backend.service
 
+import io.micronaut.http.HttpMethod
+import io.micronaut.http.HttpRequest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import org.junit.jupiter.api.AfterAll
@@ -17,8 +19,11 @@ class ServiceTest {
   }
 
   @Test
-  fun `greets`() {
-    val hello = service.client.toBlocking().retrieve("/impl/api/hello", Hello::class.java)
-    assertEquals(Hello(message = "Hello from Codefarm gen2"), hello)
+  fun `greets by QUERY`() {
+    val request =
+        HttpRequest.create<SayHelloRequest>(HttpMethod.QUERY, "/api/sayHello")
+            .body(SayHelloRequest(name = "Jakub"))
+    val response = service.client.toBlocking().retrieve(request, SayHelloResponse::class.java)
+    assertEquals(SayHelloResponse(message = "Hello, Jakub, from Codefarm gen2"), response)
   }
 }

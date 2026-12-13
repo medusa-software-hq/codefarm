@@ -9,11 +9,6 @@ export default defineConfig({
 
   server: {
     // Stands in for the Gateway's route
-    proxy: {
-      '/api/': {
-        target: serviceUrl,
-        rewrite: (path) => path.replace(/^\/api\//, '/impl/api/'),
-      },
-    },
+    proxy: { '/api/': serviceUrl },
   },
 });
