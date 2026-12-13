@@ -5,6 +5,12 @@ plugins {
   alias(libs.plugins.kotlin.jvm) apply false
   alias(libs.plugins.ktfmt) apply false
   alias(libs.plugins.detekt) apply false
+  // Loaded here once for every project that applies them. The Micronaut plugin brings GraalVM's
+  // native plugin, whose build service fails when sibling projects each load their own copy, as
+  // IntelliJ's sync does when it configures them all
+  alias(libs.plugins.ksp) apply false
+  alias(libs.plugins.micronaut.library) apply false
+  alias(libs.plugins.jib) apply false
 }
 
 val kotlinJvmPluginId = libs.plugins.kotlin.jvm.get().pluginId
