@@ -17,7 +17,7 @@ The frontend's dev server stands in for the Gateway, forwarding `/api/*` to the 
 
 ## How it works
 
-Codefarm is served at `https://codefarm-gen2.internal.medusa.software`, behind IAP, through the organization's shared Gateway. Paths under `/api/` go to the service, under `/impl/api/`; everything else goes to the frontend.
+Codefarm is served at `https://app.codefarm-gen2.internal.medusa.software`, behind IAP, through the organization's shared Gateway. Paths under `/api/` go to the service, under `/impl/api/`; everything else goes to the frontend.
 
 - The **service** (`backend/service`) answers the API. It's an image of its own, built with Jib.
 - The **frontend** (`frontend`) is a React app built with Vite, served by nginx from an image of its own.
