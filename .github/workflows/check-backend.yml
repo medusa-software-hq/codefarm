@@ -34,4 +34,3 @@ jobs:
 
       - name: Build the image
         run: ./gradlew :backend:service:gke:jibBuildTar
-
