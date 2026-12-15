@@ -233,7 +233,26 @@ type WireTaskDump = {
     readonly dependencies: readonly string[];
   };
   readonly stage: WireStage;
-  readonly executionDump: unknown;
+  /** Null while the task is pending. Reviews and publication come with later steps of gen2. */
+  readonly executionDump: WireExecutionDump | null;
+};
+
+type WireAttemptState =
+  | { readonly type: 'inProgress'; readonly stuck: boolean }
+  | {
+      readonly type: 'finished';
+      readonly revision: { readonly number: number; readonly submittedAt: string };
+    };
+
+type WireAttemptDump = {
+  readonly id: string;
+  readonly runId: string;
+  readonly startedAt: string;
+  readonly state: WireAttemptState;
+};
+
+type WireExecutionDump = {
+  readonly initialAttemptDump: WireAttemptDump;
 };
 
 type WireCycleDump = {
@@ -304,6 +323,30 @@ const summaryOf = (summary: WireCycleSummary): CycleSummary => ({
   published: summary.progressSummary.publishedCount,
 });
 
+/** An attempt as the prototype's job: a stuck one shows as failed, as it waits for an operator. */
+const attemptJobOf = (attempt: WireAttemptDump): Job =>
+  attempt.state.type === 'inProgress'
+    ? {
+        kind: 'work',
+        state: attempt.state.stuck ? 'failed' : 'running',
+        error: attempt.state.stuck ? 'The work stopped being retried.' : null,
+        messages: [],
+        trigger: 'start',
+        startedAt: attempt.startedAt,
+      }
+    : {
+        kind: 'work',
+        state: 'done',
+        messages: [],
+        trigger: 'start',
+        startedAt: attempt.startedAt,
+        endedAt: attempt.state.revision.submittedAt,
+        produced: attempt.state.revision.number,
+      };
+
+const jobsOf = (task: WireTaskDump): Job[] =>
+  task.executionDump === null ? [] : [attemptJobOf(task.executionDump.initialAttemptDump)];
+
 const cycleOf = (dump: WireCycleDump): Cycle => ({
   id: dump.id,
   number: dump.index,
@@ -312,7 +355,7 @@ const cycleOf = (dump: WireCycleDump): Cycle => ({
     id: task.id,
     title: task.definition.title,
     stage: stageOf[task.stage],
-    state: null,
+    state: jobsOf(task).at(-1)?.state ?? null,
     dependsOn: task.definition.dependencies,
   })),
 });
@@ -344,7 +387,7 @@ function taskOf(dump: WireCycleDump, id: string): Task {
     dependents: Object.values(tasks)
       .filter((other) => other.definition.dependencies.includes(id))
       .map(link),
-    jobs: [],
+    jobs: jobsOf(task),
     revisions: [],
   };
 }

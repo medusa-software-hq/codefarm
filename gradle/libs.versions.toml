@@ -15,6 +15,7 @@ ktfmt = "0.27.0"
 ktor = "3.6.2"
 logback = "1.6.8"
 postgresql = "42.7.15"
+slf4j = "2.0.20"
 
 [libraries]
 # A real PostgreSQL for the tests, local runs and jOOQ's code generation, run from binaries rather
@@ -38,6 +39,7 @@ ktor-server-core = { module = "io.ktor:ktor-server-core", version.ref = "ktor" }
 ktor-server-netty = { module = "io.ktor:ktor-server-netty", version.ref = "ktor" }
 ktor-server-test-host = { module = "io.ktor:ktor-server-test-host", version.ref = "ktor" }
 logback-classic = { module = "ch.qos.logback:logback-classic", version.ref = "logback" }
+slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "slf4j" }
 postgresql = { module = "org.postgresql:postgresql", version.ref = "postgresql" }
 
 [plugins]

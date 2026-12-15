@@ -3,11 +3,14 @@ package software.medusa.codefarm.backend.service
 import javax.sql.DataSource
 import software.medusa.codefarm.backend.channel.ChangeHerald
 import software.medusa.codefarm.backend.channel.ChangeLookout
+import software.medusa.codefarm.backend.channel.JobBell
 import software.medusa.codefarm.backend.storage.AttemptStore
 import software.medusa.codefarm.backend.storage.CycleStore
 import software.medusa.codefarm.backend.storage.Database
+import software.medusa.codefarm.backend.storage.JobStore
 import software.medusa.codefarm.backend.storage.PersonStore
 import software.medusa.codefarm.backend.storage.RepositoryStore
+import software.medusa.codefarm.backend.storage.RunStore
 import software.medusa.codefarm.backend.storage.TaskStore
 
 /** Every service, wired over one database and one channel. */
@@ -16,19 +19,38 @@ class Services(
     val cycles: CycleService,
     val tasks: TaskService,
     val repositories: RepositoryService,
+    val work: WorkService,
 )
 
-/** Wires the services over [dataSource], announcing changes to [herald]. */
-fun createServices(dataSource: DataSource, herald: ChangeHerald, lookout: ChangeLookout): Services {
+/** Wires the services over [dataSource], announcing changes to [herald] and new jobs to [bell]. */
+fun createServices(
+    dataSource: DataSource,
+    herald: ChangeHerald,
+    lookout: ChangeLookout,
+    bell: JobBell,
+): Services {
   val db = Database(dataSource)
   val cycleStore = CycleStore()
   val taskStore = TaskStore()
   val attemptStore = AttemptStore()
   val repositoryStore = RepositoryStore()
+  val jobStore = JobStore()
+  val chain = TaskChain(taskStore, attemptStore, RunStore(), jobStore, bell)
   return Services(
       persons = PersonService(db, PersonStore(), cycleStore),
-      cycles = CycleService(db, cycleStore, taskStore, attemptStore, herald, lookout),
+      cycles =
+          CycleService(
+              db,
+              cycleStore,
+              taskStore,
+              attemptStore,
+              jobStore,
+              chain,
+              herald,
+              lookout,
+          ),
       tasks = TaskService(db, cycleStore, taskStore, attemptStore, repositoryStore, herald),
       repositories = RepositoryService(db, repositoryStore),
+      work = WorkService(db, jobStore),
   )
 }

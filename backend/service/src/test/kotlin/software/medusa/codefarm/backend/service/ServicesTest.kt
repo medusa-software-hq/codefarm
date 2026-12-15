@@ -6,6 +6,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import software.medusa.codefarm.backend.channel.InMemoryChannel
+import software.medusa.codefarm.backend.channel.InMemoryJobBell
 import software.medusa.codefarm.backend.core.CycleState
 import software.medusa.codefarm.backend.core.RepositoryName
 import software.medusa.codefarm.backend.core.TaskId
@@ -13,7 +14,7 @@ import software.medusa.codefarm.backend.storage.TestDatabase
 
 class ServicesTest {
   private val channel = InMemoryChannel()
-  private val services = createServices(TestDatabase.create(), channel, channel)
+  private val services = createServices(TestDatabase.create(), channel, channel, InMemoryJobBell())
   private val person = services.persons.personOf("someone@example.com")
   private val repository = RepositoryName("medusa-software-hq/codefarm")
 

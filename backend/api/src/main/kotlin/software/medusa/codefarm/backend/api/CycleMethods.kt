@@ -25,7 +25,9 @@ import software.medusa.codefarm.backend.service.CycleSummary
 import software.medusa.codefarm.backend.service.DeleteCycleOutcome
 import software.medusa.codefarm.backend.service.DumpCycleOutcome
 import software.medusa.codefarm.backend.service.ObserveCycleOutcome
+import software.medusa.codefarm.backend.service.RunCycleOutcome
 import software.medusa.codefarm.backend.service.StartNextCycleOutcome
+import software.medusa.codefarm.backend.service.StopCycleOutcome
 
 @Serializable class SummarizeCyclesRequest
 
@@ -44,6 +46,14 @@ import software.medusa.codefarm.backend.service.StartNextCycleOutcome
 @Serializable data class DeleteCycleRequest(val id: CycleId)
 
 @Serializable class DeleteCycleResponse
+
+@Serializable data class RunCycleRequest(val id: CycleId)
+
+@Serializable class RunCycleResponse
+
+@Serializable data class StopCycleRequest(val id: CycleId)
+
+@Serializable class StopCycleResponse
 
 @Serializable class StartNextCycleRequest
 
@@ -92,6 +102,40 @@ fun Route.cycleMethods(service: CycleService) {
     }
   }
 
+  cycleRunMethods(service)
+  observeCycleMethod(service)
+}
+
+/** Running and stopping the current cycle. */
+private fun Route.cycleRunMethods(service: CycleService) {
+  rpc("runCycle") { caller, request: RunCycleRequest ->
+    when (val outcome = service.runCycle(caller, request.id)) {
+      RunCycleOutcome.Started -> ok(RunCycleResponse())
+      RunCycleOutcome.NoSuchCycle -> noSuchCycle()
+      is RunCycleOutcome.NotStopped ->
+          error(
+              HttpStatusCode.Conflict,
+              "cycle_not_stopped",
+              "The cycle is ${outcome.state}, not stopped.",
+          )
+    }
+  }
+
+  rpc("stopCycle") { caller, request: StopCycleRequest ->
+    when (val outcome = service.stopCycle(caller, request.id)) {
+      StopCycleOutcome.Stopped -> ok(StopCycleResponse())
+      StopCycleOutcome.NoSuchCycle -> noSuchCycle()
+      is StopCycleOutcome.NotRunning ->
+          error(
+              HttpStatusCode.Conflict,
+              "cycle_not_running",
+              "The cycle is ${outcome.state}, not running.",
+          )
+    }
+  }
+}
+
+private fun Route.observeCycleMethod(service: CycleService) {
   // Server-sent events over POST, read with fetch streaming: a "changed" event whenever the cycle
   // may have changed, and at once on connecting; the client calls dumpCycle on each
   post("observeCycle") {

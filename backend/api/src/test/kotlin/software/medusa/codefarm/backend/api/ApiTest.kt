@@ -16,13 +16,14 @@ import io.ktor.server.testing.testApplication
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import software.medusa.codefarm.backend.channel.InMemoryChannel
+import software.medusa.codefarm.backend.channel.InMemoryJobBell
 import software.medusa.codefarm.backend.core.CycleState
 import software.medusa.codefarm.backend.service.createServices
 import software.medusa.codefarm.backend.storage.TestDatabase
 
 class ApiTest {
   private val channel = InMemoryChannel()
-  private val services = createServices(TestDatabase.create(), channel, channel)
+  private val services = createServices(TestDatabase.create(), channel, channel, InMemoryJobBell())
 
   private fun apiTest(block: suspend ApplicationTestBuilder.() -> Unit) = testApplication {
     application { api(services, iapCallerSource) }
@@ -97,6 +98,12 @@ class ApiTest {
 
     val text = call("dumpCycle", DumpCycleRequest(cycle.id)) { it.bodyAsText() }
     assert(text.contains(""""stage":"draft"""")) { text }
+
+    call("runCycle", RunCycleRequest(cycle.id)) {}
+    val running = call("dumpCycle", DumpCycleRequest(cycle.id)) { it.bodyAsText() }
+    assert(running.contains(""""stage":"work"""")) { running }
+    assert(running.contains(""""state":{"type":"inProgress","stuck":false}""")) { running }
+    call("stopCycle", StopCycleRequest(cycle.id)) {}
   }
 
   @Test

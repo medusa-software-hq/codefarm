@@ -10,6 +10,7 @@ import software.medusa.codefarm.backend.core.RepositoryName
 import software.medusa.codefarm.backend.core.TaskAttemptId
 import software.medusa.codefarm.backend.core.TaskId
 import software.medusa.codefarm.backend.core.TaskRunId
+import software.medusa.codefarm.backend.core.newUuid
 import software.medusa.codefarm.backend.storage.jooq.Tables.ATTEMPTS
 import software.medusa.codefarm.backend.storage.jooq.Tables.REPOSITORIES
 import software.medusa.codefarm.backend.storage.jooq.Tables.REVISION_COMMITS
@@ -37,6 +38,31 @@ data class StoredAttempt(
 
 /** Tasks' attempts and the revisions they leave. */
 class AttemptStore {
+  /** Starts an attempt of the task, owning the run [runId], as [trigger] asks. */
+  fun insertAttempt(
+      tx: Transaction,
+      task: TaskId,
+      runId: TaskRunId,
+      trigger: AttemptTrigger,
+  ): TaskAttemptId {
+    val id = TaskAttemptId(newUuid())
+    tx.dsl
+        .insertInto(ATTEMPTS)
+        .set(ATTEMPTS.ID, id.value)
+        .set(ATTEMPTS.TASK_ID, task.value)
+        .set(ATTEMPTS.RUN_ID, runId.value)
+        .set(
+            ATTEMPTS.TRIGGERED_BY_AI_REVIEW_ROUND_ID,
+            (trigger as? AttemptTrigger.AiReviewTrigger)?.roundId?.value,
+        )
+        .set(
+            ATTEMPTS.TRIGGERED_BY_HUMAN_REVIEW_ID,
+            (trigger as? AttemptTrigger.HumanReviewTrigger)?.reviewId?.value,
+        )
+        .execute()
+    return id
+  }
+
   /** The attempts of the cycle's tasks. */
   fun listAttempts(tx: ReadTransaction, id: CycleId): List<StoredAttempt> {
     val commits =

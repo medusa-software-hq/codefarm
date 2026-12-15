@@ -6,6 +6,7 @@ import software.medusa.codefarm.backend.api.ApiStarter
 import software.medusa.codefarm.backend.api.CallerSource
 import software.medusa.codefarm.backend.api.iapCallerSource
 import software.medusa.codefarm.backend.channel.InMemoryChannel
+import software.medusa.codefarm.backend.channel.InMemoryJobBell
 import software.medusa.codefarm.backend.service.createServices
 import software.medusa.codefarm.backend.storage.Database
 
@@ -20,7 +21,10 @@ private val logger = LoggerFactory.getLogger("software.medusa.codefarm.backend.m
  */
 fun runAll(dataSource: DataSource, callers: CallerSource) {
   val channel = InMemoryChannel()
-  val services = createServices(dataSource, herald = channel, lookout = channel)
+  // The worker that rings answers comes with the first job handlers; until then, jobs wait in
+  // Postgres, which is all the outbox promises
+  val bell = InMemoryJobBell()
+  val services = createServices(dataSource, herald = channel, lookout = channel, bell = bell)
 
   ApiStarter.start(port, services, callers).use {
     logger.info("Listening on port {}", it.port)
