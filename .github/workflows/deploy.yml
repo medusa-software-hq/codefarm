@@ -1,0 +1,166 @@
+name: Deploy
+
+on:
+  push:
+    branches: [trunk/gen2]
+  workflow_dispatch:
+
+# One deployment at a time, the latest winning
+concurrency:
+  group: deploy
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  NO_COLOR: 1
+  # The organization's pool, which trusts the deployer on trunk/gen2
+  ROOT_POOL_PROVIDER: projects/626887270411/locations/global/workloadIdentityPools/github/providers/github-actions
+  DEPLOYER: deployer@codefarm-gen2-p-1812c2.iam.gserviceaccount.com
+  IMAGES: europe-central2-docker.pkg.dev/codefarm-gen2-x-d1d18a/images
+
+jobs:
+  # The pull requests' checks, so nothing untested is deployed
+  check-backend:
+    name: Check backend
+    uses: ./.github/workflows/check-backend.yml
+
+  check-frontend:
+    name: Check frontend
+    uses: ./.github/workflows/check-frontend.yml
+
+  publish-service:
+    name: Publish the service
+    needs: check-backend
+    runs-on: ubuntu-latest
+
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: actions/setup-java@v6.0.1
+        with:
+          distribution: temurin
+          java-version: 25
+
+      - uses: gradle/actions/setup-gradle@v6.4.0
+
+      - name: Log in to GCP
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ env.ROOT_POOL_PROVIDER }}
+          service_account: ${{ env.DEPLOYER }}
+
+      # Unchanged sources give the same image, whose layers are already there; the tag names the
+      # commit, and tags are immutable
+      - name: Build and push the image
+        id: push
+        run: |
+          ./gradlew :backend:service:gke:jib \
+            -Djib.to.image="$IMAGES/service:$GITHUB_SHA" -Djib.to.credHelper=gcloud
+          digest=$(cat backend/service/gke/build/jib-image.digest)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "Pushed \`service@$digest\`" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  publish-frontend:
+    name: Publish the frontend
+    needs: check-frontend
+    runs-on: ubuntu-latest
+
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version-file: frontend/.nvmrc
+
+      - name: Install dependencies
+        run: corepack yarn install --immutable
+
+      # Into dist/, which the image serves
+      - name: Build the frontend
+        run: corepack yarn vite build
+
+      - name: Log in to GCP
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ env.ROOT_POOL_PROVIDER }}
+          service_account: ${{ env.DEPLOYER }}
+
+      - uses: docker/setup-buildx-action@v4.4.1
+
+      # Pushed by digest only, since tags can't be replaced and a rerun builds the image again;
+      # without timestamps, so the same files give the same image
+      - name: Build and push the image
+        id: push
+        env:
+          SOURCE_DATE_EPOCH: 0
+        run: |
+          gcloud auth configure-docker europe-central2-docker.pkg.dev --quiet
+          output="type=image,name=$IMAGES/frontend,push-by-digest=true,name-canonical=true,push=true"
+          docker buildx build . --metadata-file=image.json --output="$output,rewrite-timestamp=true"
+          digest=$(jq --raw-output '."containerimage.digest"' image.json)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "Pushed \`frontend@$digest\`" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    name: Deploy to production
+    needs: [publish-service, publish-frontend]
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Log in to GCP
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ env.ROOT_POOL_PROVIDER }}
+          service_account: ${{ env.DEPLOYER }}
+
+      # The shared cluster, through its DNS endpoint, which IAM guards
+      - uses: google-github-actions/get-gke-credentials@v3
+        with:
+          project_id: ms-platform-218efaf6
+          location: europe-central2-a
+          cluster_name: platform
+          use_dns_based_endpoint: true
+
+      # The manifests, with the images just pushed, by digest
+      - name: Pin the images
+        env:
+          SERVICE_DIGEST: ${{ needs.publish-service.outputs.digest }}
+          FRONTEND_DIGEST: ${{ needs.publish-frontend.outputs.digest }}
+        run: |
+          mkdir deploy/release
+          cat > deploy/release/kustomization.yaml <<YAML
+          apiVersion: kustomize.config.k8s.io/v1beta1
+          kind: Kustomization
+          resources:
+            - ..
+          images:
+            - name: service
+              newName: $IMAGES/service
+              digest: $SERVICE_DIGEST
+            - name: frontend
+              newName: $IMAGES/frontend
+              digest: $FRONTEND_DIGEST
+          YAML
+
+      # Fails if a Deployment's new pods don't become ready, leaving the old ones serving
+      - name: Apply
+        run: |
+          kubectl apply --kustomize deploy/release
+          for deployment in service frontend; do
+            kubectl rollout status "deployment/$deployment" \
+              --namespace codefarm-gen2-production --timeout 180s
+          done

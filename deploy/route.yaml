@@ -1,0 +1,86 @@
+# Routes gen2's hostname through the shared Gateway: the API, under /api/, to the service, and
+# everything else to the frontend; IAP signs people in before either
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: app
+spec:
+  parentRefs:
+    - name: shared
+      namespace: gateway
+      sectionName: https
+  hostnames:
+    - app.codefarm-gen2.internal.medusa.software
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /api/
+      backendRefs:
+        - name: service
+          port: 80
+    - backendRefs:
+        - name: frontend
+          port: 80
+---
+# With no client of its own, IAP uses a Google-managed one, which lets in only the organization's
+# members
+apiVersion: networking.gke.io/v1
+kind: GCPBackendPolicy
+metadata:
+  name: service-iap
+spec:
+  default:
+    iap:
+      enabled: true
+  targetRef:
+    group: ''
+    kind: Service
+    name: service
+---
+# The load balancer's own check, which needs an answer of 200
+apiVersion: networking.gke.io/v1
+kind: HealthCheckPolicy
+metadata:
+  name: service-health-check
+spec:
+  default:
+    config:
+      type: HTTP
+      httpHealthCheck:
+        requestPath: /healthz
+  targetRef:
+    group: ''
+    kind: Service
+    name: service
+---
+# With no client of its own, IAP uses a Google-managed one, which lets in only the organization's
+# members
+apiVersion: networking.gke.io/v1
+kind: GCPBackendPolicy
+metadata:
+  name: frontend-iap
+spec:
+  default:
+    iap:
+      enabled: true
+  targetRef:
+    group: ''
+    kind: Service
+    name: frontend
+---
+# The load balancer's own check, which needs an answer of 200
+apiVersion: networking.gke.io/v1
+kind: HealthCheckPolicy
+metadata:
+  name: frontend-health-check
+spec:
+  default:
+    config:
+      type: HTTP
+      httpHealthCheck:
+        requestPath: /
+  targetRef:
+    group: ''
+    kind: Service
+    name: frontend
