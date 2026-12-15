@@ -779,6 +779,30 @@ export const addRepository = (name: string) =>
 export const removeRepository = (name: string) =>
   call<object>('removeRepository', { name }).then(() => {});
 
+/** An API key, which a program calls the API with, acting as the person who made it. */
+export type ApiKey = {
+  readonly id: string;
+  readonly name: string;
+  /** The key's first characters, to recognize it by: the key itself isn't kept. */
+  readonly prefix: string;
+  readonly createdAt: string;
+  /** When it was last used, to the minute, if it was. */
+  readonly lastUsedAt: string | null;
+};
+
+/** The person's API keys, oldest first. */
+export const getApiKeys = async () =>
+  (await call<{ apiKeyDumps: ApiKey[] }>('dumpApiKeys')).apiKeyDumps;
+
+/**
+ * Makes an API key, answering with the key itself, which is shown this once. A program sends it as
+ * `Authorization: Bearer <key>`.
+ */
+export const createApiKey = async (name: string) =>
+  (await call<{ key: string }>('createApiKey', { name })).key;
+
+export const revokeApiKey = (id: string) => call<object>('revokeApiKey', { id }).then(() => {});
+
 /**
  * Calls [onChange] whenever the cycle may have changed, and once on connecting, until [signal]
  * aborts: server-sent events over `POST`, read with fetch streaming, which has none of

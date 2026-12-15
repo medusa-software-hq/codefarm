@@ -16,14 +16,15 @@ import { CycleView, type ViewMode } from './CycleView.tsx';
 import { Inbox } from './Inbox.tsx';
 import { statusOf } from './model.ts';
 import { NewTask } from './NewTask.tsx';
-import { RepositoriesPage } from './Settings.tsx';
+import { ApiKeysPage, RepositoriesPage } from './Settings.tsx';
 import { Sidebar } from './Sidebar.tsx';
 import { TaskPanel } from './TaskPanel.tsx';
 
 export type Route =
   | { readonly page: 'inbox' }
   | { readonly page: 'cycle'; readonly id: string }
-  | { readonly page: 'repositories' };
+  | { readonly page: 'repositories' }
+  | { readonly page: 'api-keys' };
 
 /**
  * Calls [refresh] whenever a watched cycle may have changed (the one viewed, and the current one),
@@ -233,6 +234,7 @@ export function App() {
             />
           ))}
         {route.page === 'repositories' && <RepositoriesPage onError={fail} />}
+        {route.page === 'api-keys' && <ApiKeysPage onError={fail} />}
       </main>
 
       {selected !== null && (route.page === 'cycle' || route.page === 'inbox') && (

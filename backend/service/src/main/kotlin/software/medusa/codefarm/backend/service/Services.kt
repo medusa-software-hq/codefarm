@@ -4,6 +4,7 @@ import javax.sql.DataSource
 import software.medusa.codefarm.backend.channel.ChangeHerald
 import software.medusa.codefarm.backend.channel.ChangeLookout
 import software.medusa.codefarm.backend.channel.JobBell
+import software.medusa.codefarm.backend.storage.ApiKeyStore
 import software.medusa.codefarm.backend.storage.AttemptStore
 import software.medusa.codefarm.backend.storage.CiStore
 import software.medusa.codefarm.backend.storage.CycleStore
@@ -28,6 +29,7 @@ class Services(
     val ci: CiService,
     val reviews: ReviewService,
     val laterWork: LaterWorkService,
+    val apiKeys: ApiKeyService,
 )
 
 /** Every store, one of each. */
@@ -125,6 +127,7 @@ fun createServices(
         ci = CiService(db, repositories, ci, herald, lookout),
         reviews = ReviewService(db, cycles, tasks, attempts, reviews, inquiries, chain, herald),
         laterWork = wiring.laterWork(),
+        apiKeys = ApiKeyService(db, ApiKeyStore()),
     )
   }
 }

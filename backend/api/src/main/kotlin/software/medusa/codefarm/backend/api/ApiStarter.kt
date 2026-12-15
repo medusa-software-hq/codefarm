@@ -55,6 +55,7 @@ fun Application.api(services: Services, callers: CallerSource) {
       install(Authentication) {
         this.callers = callers
         this.persons = services.persons
+        this.apiKeys = services.apiKeys
       }
 
       cycleMethods(services.cycles)
@@ -62,6 +63,7 @@ fun Application.api(services: Services, callers: CallerSource) {
       repositoryMethods(services.repositories)
       runMethods(services.runs)
       reviewMethods(services.reviews)
+      apiKeyMethods(services.apiKeys)
     }
   }
 }
