@@ -135,18 +135,19 @@ jobs:
           cluster_name: platform
           use_dns_based_endpoint: true
 
-      # The manifests, with the images just pushed, by digest
+      # The manifests, with the images just pushed, by digest, in an overlay beside them, as one
+      # inside would make a cycle
       - name: Pin the images
         env:
           SERVICE_DIGEST: ${{ needs.publish-service.outputs.digest }}
           FRONTEND_DIGEST: ${{ needs.publish-frontend.outputs.digest }}
         run: |
-          mkdir deploy/release
-          cat > deploy/release/kustomization.yaml <<YAML
+          mkdir release
+          cat > release/kustomization.yaml <<YAML
           apiVersion: kustomize.config.k8s.io/v1beta1
           kind: Kustomization
           resources:
-            - ..
+            - ../deploy
           images:
             - name: service
               newName: $IMAGES/service
@@ -159,7 +160,7 @@ jobs:
       # Fails if a Deployment's new pods don't become ready, leaving the old ones serving
       - name: Apply
         run: |
-          kubectl apply --kustomize deploy/release
+          kubectl apply --kustomize release
           for deployment in service frontend; do
             kubectl rollout status "deployment/$deployment" \
               --namespace codefarm-gen2-production --timeout 180s
