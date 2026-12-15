@@ -64,6 +64,15 @@ class JobStore(private val maxTries: Int = defaultMaxTries) {
     return StoredJobClaim(JobId(record.id), claim, jobOf(record.description), record.tries)
   }
 
+  /**
+   * Locks the job's row while the claim holds, so a write in the same transaction is the holder's;
+   * throws if the lease was lost.
+   */
+  fun checkHeld(tx: Transaction, claim: StoredJobClaim) {
+    tx.dsl.select(JOBS.ID).from(JOBS).where(heldBy(claim)).forUpdate().fetchOne()
+        ?: throw LeaseLostException(claim.id)
+  }
+
   /** Extends the lease; false if it was lost. */
   fun renew(tx: Transaction, claim: StoredJobClaim, lease: Duration): Boolean =
       tx.dsl
@@ -135,13 +144,14 @@ class JobStore(private val maxTries: Int = defaultMaxTries) {
   private fun heldBy(claim: StoredJobClaim) =
       JOBS.ID.eq(claim.id.value).and(JOBS.CLAIM.eq(claim.claim))
 
-  private fun jobOf(description: JSONB): WorkJob =
-      json.decodeFromString(WorkJob.serializer(), description.data())
-
-  private fun offsetNow(): OffsetDateTime = OffsetDateTime.now(ZoneOffset.UTC)
-
   private companion object {
     const val defaultMaxTries = 8
-    val json = Json { ignoreUnknownKeys = true }
   }
 }
+
+private val json = Json { ignoreUnknownKeys = true }
+
+private fun jobOf(description: JSONB): WorkJob =
+    json.decodeFromString(WorkJob.serializer(), description.data())
+
+private fun offsetNow(): OffsetDateTime = OffsetDateTime.now(ZoneOffset.UTC)

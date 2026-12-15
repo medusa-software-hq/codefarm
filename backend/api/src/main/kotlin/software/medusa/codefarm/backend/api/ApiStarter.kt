@@ -60,6 +60,7 @@ fun Application.api(services: Services, callers: CallerSource) {
       cycleMethods(services.cycles)
       taskMethods(services.tasks)
       repositoryMethods(services.repositories)
+      runMethods(services.runs)
     }
   }
 }

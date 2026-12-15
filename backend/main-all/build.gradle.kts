@@ -13,6 +13,7 @@ dependencies {
   implementation(project(":backend:channel"))
   implementation(project(":backend:service"))
   implementation(project(":backend:api"))
+  implementation(project(":backend:worker"))
 
   testImplementation(libs.kotlin.test)
 }

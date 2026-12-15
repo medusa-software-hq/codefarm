@@ -183,4 +183,42 @@ class TaskStore {
           .execute()
     }
   }
+
+  /** Records the task's pull request in the repository, as the agent opened or updated it. */
+  fun setPullRequest(
+      tx: Transaction,
+      task: TaskId,
+      repository: RepositoryId,
+      number: Int,
+      title: String,
+      description: String,
+  ) {
+    tx.dsl
+        .update(TASK_REPOSITORIES)
+        .set(TASK_REPOSITORIES.PR_NUMBER, number)
+        .set(TASK_REPOSITORIES.PR_TITLE, title)
+        .set(TASK_REPOSITORIES.PR_DESCRIPTION, description)
+        .where(
+            TASK_REPOSITORIES.TASK_ID.eq(task.value),
+            TASK_REPOSITORIES.REPOSITORY_ID.eq(repository.value),
+        )
+        .execute()
+  }
+
+  /** Records the commit last pushed to the task's branch in the repository. */
+  fun setLastPushedCommit(
+      tx: Transaction,
+      task: TaskId,
+      repository: RepositoryId,
+      commit: CommitHash,
+  ) {
+    tx.dsl
+        .update(TASK_REPOSITORIES)
+        .set(TASK_REPOSITORIES.LAST_PUSHED_COMMIT, commit.value)
+        .where(
+            TASK_REPOSITORIES.TASK_ID.eq(task.value),
+            TASK_REPOSITORIES.REPOSITORY_ID.eq(repository.value),
+        )
+        .execute()
+  }
 }

@@ -323,21 +323,78 @@ const summaryOf = (summary: WireCycleSummary): CycleSummary => ({
   published: summary.progressSummary.publishedCount,
 });
 
+type WireRunItem =
+  | { readonly type: 'message'; readonly text: string }
+  | { readonly type: 'reasoning'; readonly text: string }
+  | {
+      readonly type: 'toolCall';
+      readonly id: string;
+      readonly tool: string;
+      readonly arguments: Readonly<Record<string, unknown>>;
+    }
+  | { readonly type: 'toolOutput'; readonly callId: string; readonly output: unknown };
+
+/** A run's items as the prototype's messages: text and calls of one turn become one message. */
+function messagesOf(items: readonly WireRunItem[]): Message[] {
+  const messages: Message[] = [];
+  for (const item of items) {
+    const last = messages.at(-1);
+    switch (item.type) {
+      case 'reasoning':
+        break;
+      case 'message':
+        if (item.text !== '') {
+          messages.push({ role: 'assistant', content: item.text });
+        }
+        break;
+      case 'toolCall': {
+        const call = {
+          id: item.id,
+          function: { name: item.tool, arguments: JSON.stringify(item.arguments) },
+        };
+        if (last?.role === 'assistant') {
+          messages[messages.length - 1] = {
+            ...last,
+            tool_calls: [...(last.tool_calls ?? []), call],
+          };
+        } else {
+          messages.push({ role: 'assistant', tool_calls: [call] });
+        }
+        break;
+      }
+      case 'toolOutput':
+        messages.push({
+          role: 'tool',
+          tool_call_id: item.callId,
+          content: typeof item.output === 'string' ? item.output : JSON.stringify(item.output),
+        });
+        break;
+    }
+  }
+  return messages;
+}
+
+/** The items of a task's run, in order. */
+const listRunItems = async (runId: string) =>
+  (
+    await call<{ items: { readonly item: WireRunItem }[] }>('listRunItems', { id: runId })
+  ).items.map((it) => it.item);
+
 /** An attempt as the prototype's job: a stuck one shows as failed, as it waits for an operator. */
-const attemptJobOf = (attempt: WireAttemptDump): Job =>
+const attemptJobOf = (attempt: WireAttemptDump, messages: readonly Message[] = []): Job =>
   attempt.state.type === 'inProgress'
     ? {
         kind: 'work',
         state: attempt.state.stuck ? 'failed' : 'running',
         error: attempt.state.stuck ? 'The work stopped being retried.' : null,
-        messages: [],
+        messages,
         trigger: 'start',
         startedAt: attempt.startedAt,
       }
     : {
         kind: 'work',
         state: 'done',
-        messages: [],
+        messages,
         trigger: 'start',
         startedAt: attempt.startedAt,
         endedAt: attempt.state.revision.submittedAt,
@@ -466,7 +523,13 @@ export async function getTask(id: string): Promise<Task> {
   if (cycle === undefined) {
     throw new ApiError('no_such_task', 'There is no such task.');
   }
-  return taskOf(await dumpCycle(cycle), id);
+  const dump = await dumpCycle(cycle);
+  const task = taskOf(dump, id);
+  const attempt = dump.taskDumpById[id]?.executionDump?.initialAttemptDump;
+  if (attempt === undefined) {
+    return task;
+  }
+  return { ...task, jobs: [attemptJobOf(attempt, messagesOf(await listRunItems(attempt.runId)))] };
 }
 
 /** Asks a question, or requests changes, during the person's review. */

@@ -1,21 +1,9 @@
 package software.medusa.codefarm.backend.api
 
-import io.ktor.http.CacheControl
-import io.ktor.http.ContentType
-import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
-import io.ktor.server.response.cacheControl
-import io.ktor.server.response.header
-import io.ktor.server.response.respondBytesWriter
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.post
-import io.ktor.utils.io.writeStringUtf8
-import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import software.medusa.codefarm.backend.core.CycleId
@@ -61,9 +49,6 @@ import software.medusa.codefarm.backend.service.StopCycleOutcome
 
 private fun noSuchCycle() =
     error(HttpStatusCode.NotFound, "no_such_cycle", "There is no such cycle.")
-
-/** How often a stream says it's alive, under the load balancer's idle timeout. */
-private val keepAliveInterval = 20.seconds
 
 fun Route.cycleMethods(service: CycleService) {
   rpc("summarizeCycles") { caller, _: SummarizeCyclesRequest ->
@@ -145,23 +130,7 @@ private fun Route.observeCycleMethod(service: CycleService) {
     when (val outcome = withContext(Dispatchers.IO) { service.observeCycle(caller, request.id) }) {
       ObserveCycleOutcome.NoSuchCycle ->
           call.respondError(HttpStatusCode.NotFound, "no_such_cycle", "There is no such cycle.")
-      is ObserveCycleOutcome.Observing -> {
-        call.response.cacheControl(CacheControl.NoCache(null))
-        call.response.header("X-Accel-Buffering", "no")
-        call.response.header(HttpHeaders.Connection, "keep-alive")
-        val keepAlive = flow {
-          while (true) {
-            delay(keepAliveInterval)
-            emit(": alive\n\n")
-          }
-        }
-        call.respondBytesWriter(ContentType.Text.EventStream) {
-          merge(outcome.changes.map { "event: changed\ndata: {}\n\n" }, keepAlive).collect {
-            writeStringUtf8(it)
-            flush()
-          }
-        }
-      }
+      is ObserveCycleOutcome.Observing -> call.respondChanges(outcome.changes)
     }
   }
 }
