@@ -184,6 +184,7 @@ jobs:
           for kind in gcpbackendpolicies healthcheckpolicies; do
             for name in $(kubectl get "$kind" --namespace "$namespace" --output name); do
               echo "$name"
-              kubectl get "$name" --namespace "$namespace" --output "jsonpath={range .status.conditions[*]}${CONDITION}{end}"
+              kubectl get "$name" --namespace "$namespace" \
+                --output "jsonpath={range .status.conditions[*]}${CONDITION}{end}"
             done
           done
