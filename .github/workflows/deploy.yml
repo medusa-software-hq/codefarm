@@ -165,3 +165,26 @@ jobs:
             kubectl rollout status "deployment/$deployment" \
               --namespace codefarm-gen2-production --timeout 180s
           done
+
+      # The shared Gateway must accept the route before the load balancer serves the hostname;
+      # until it does, it answers "fault filter abort"
+      - name: Wait for the Gateway to accept the route
+        run: |
+          kubectl wait httproute/app --namespace codefarm-gen2-production --timeout 300s \
+            --for=jsonpath='{.status.parents[0].conditions[?(@.type=="Accepted")].status}'=True
+
+      - name: Show the route's and its policies' status
+        if: always()
+        env:
+          CONDITION: '  {.type}={.status} {.reason}: {.message}{"\n"}'
+        run: |
+          namespace=codefarm-gen2-production
+          kubectl get httproute/app --namespace "$namespace" \
+            --output "jsonpath={range .status.parents[*].conditions[*]}${CONDITION}{end}"
+          for kind in gcpbackendpolicies healthcheckpolicies; do
+            for name in $(kubectl get "$kind" --namespace "$namespace" --output name); do
+              echo "$name"
+              kubectl get "$name" --namespace "$namespace" \
+                --output "jsonpath={range .status.conditions[*]}${CONDITION}{end}"
+            done
+          done
