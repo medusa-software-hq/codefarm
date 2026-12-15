@@ -21,7 +21,7 @@ Codefarm is served at `https://app.codefarm-gen2.internal.medusa.software`, behi
 
 The API is RPC, not REST: each method is a path of its own, like `/api/sayHello`, with no IDs in it, called with its arguments as a JSON body and answering with JSON. Every method is called by `POST`. `QUERY` would suit the methods that only read, but Google's load balancer doesn't pass it on.
 
-- The **service** (`backend/service`) answers the API. It's an image of its own, built with Jib.
+- The **service** (`backend/main-all`) answers the API and, later, runs the background work, in one process. It's an image of its own, built with Jib.
 - The **frontend** (`frontend`) is a React app built with Vite, served by nginx from an image of its own.
 
 ## Deployment
@@ -32,6 +32,11 @@ Each push to `trunk/gen2` is checked, then deployed by [the Deploy workflow](.gi
 
 A folder under `backend` is either a module, with `src`, or a group of modules, never both.
 
-- `common`: logging and reading settings from the environment, shared by the deployables.
-- `service/app`: the service's code, started explicitly by its starter with everything it needs.
-- `service/gke`: the service's entry point in the cluster, and its image.
+The modules follow the [gen2 blueprint](https://claude.ai/artifact/BTvhTwHDTrrLYnKGZdwsEg): controllers and job handlers call services, and services call stores. Each layer is a module, so the build enforces the boundaries.
+
+- `common`: logging and reading settings from the environment, shared by the entry points.
+- `core`: words every module may use, with no layer's shape: IDs, states, verdicts, job descriptions (`WorkJob`) and run items (`RunItem`).
+- `storage`: the database, its Flyway migrations and the stores over it. It's the only module that knows jOOQ, whose code is generated from the migrations applied to an embedded PostgreSQL (`./gradlew :backend:storage:generateJooq`, run by every build that needs it). Only it can open a `Transaction`; services pass theirs down to stores.
+- `channel`: hints that something changed, which carry no data: the `ChangeHerald` and `ChangeLookout` that readers watch, and the `JobBell` that wakes the worker. In one process they live in memory.
+- `api`: HTTP, authentication, requests and responses, and outcomes mapped to status codes, started explicitly by its starter.
+- `main-all`: the API and the worker in one process, its entry point in the cluster, and its image.
