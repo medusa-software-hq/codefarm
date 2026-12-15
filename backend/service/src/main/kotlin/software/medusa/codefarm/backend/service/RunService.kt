@@ -1,10 +1,13 @@
 package software.medusa.codefarm.backend.service
 
 import java.time.Instant
+import java.util.UUID
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.merge
 import kotlinx.serialization.Serializable
 import software.medusa.codefarm.backend.channel.ChangeHerald
 import software.medusa.codefarm.backend.channel.ChangeLookout
+import software.medusa.codefarm.backend.core.AiReviewRunId
 import software.medusa.codefarm.backend.core.PersonId
 import software.medusa.codefarm.backend.core.RunId
 import software.medusa.codefarm.backend.core.RunItem
@@ -13,6 +16,7 @@ import software.medusa.codefarm.backend.storage.AttemptStore
 import software.medusa.codefarm.backend.storage.CycleStore
 import software.medusa.codefarm.backend.storage.Database
 import software.medusa.codefarm.backend.storage.JobStore
+import software.medusa.codefarm.backend.storage.ReviewStore
 import software.medusa.codefarm.backend.storage.RunStore
 
 /** A saved step of a run, at its run-local [index]. */
@@ -42,29 +46,35 @@ internal constructor(
     private val db: Database,
     private val runs: RunStore,
     private val attempts: AttemptStore,
+    private val reviews: ReviewStore,
     private val cycles: CycleStore,
     private val jobs: JobStore,
     private val herald: ChangeHerald,
     private val lookout: ChangeLookout,
 ) {
-  /** The items of a task run the caller owns, after [afterIndex]. */
-  fun listRunItems(caller: PersonId, id: TaskRunId, afterIndex: Int = -1): ListRunItemsOutcome =
+  /** The items of a run, of any owner, in a cycle the caller owns, after [afterIndex]. */
+  fun listRunItems(caller: PersonId, id: UUID, afterIndex: Int = -1): ListRunItemsOutcome =
       db.readSnapshot { tx ->
-        val attempt = attempts.findAttemptOfRun(tx, id)
+        val attempt =
+            attempts.findAttemptOfRun(tx, TaskRunId(id)) ?: reviews.findSubjectOfRun(tx, id)
         val cycle =
             attempt?.let { attempts.findCycleOfAttempt(tx, it) }?.let { cycles.getCycle(tx, it) }
         if (cycle == null || cycle.owner != caller) {
           ListRunItemsOutcome.NoSuchRun
         } else {
-          ListRunItemsOutcome.Listed(runs.listItems(tx, id.value, afterIndex).map { it.toDump() })
+          ListRunItemsOutcome.Listed(runs.listItems(tx, id, afterIndex).map { it.toDump() })
         }
       }
 
-  /** Signals whenever a task run the caller owns may have new items. */
-  fun observeRun(caller: PersonId, id: TaskRunId): ObserveRunOutcome =
+  /** Signals whenever a run in a cycle the caller owns may have new items. */
+  fun observeRun(caller: PersonId, id: UUID): ObserveRunOutcome =
       when (listRunItems(caller, id, afterIndex = Int.MAX_VALUE)) {
         ListRunItemsOutcome.NoSuchRun -> ObserveRunOutcome.NoSuchRun
-        is ListRunItemsOutcome.Listed -> ObserveRunOutcome.Observing(lookout.watchRun(id))
+        // Announced under the kind of its owner; either matches the same signal
+        is ListRunItemsOutcome.Listed ->
+            ObserveRunOutcome.Observing(
+                merge(lookout.watchRun(TaskRunId(id)), lookout.watchRun(AiReviewRunId(id)))
+            )
       }
 
   /** All the run's items, for the handler driving it. */

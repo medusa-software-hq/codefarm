@@ -1,5 +1,7 @@
 package software.medusa.codefarm.backend.service
 
+import software.medusa.codefarm.backend.core.AiReviewRoundId
+import software.medusa.codefarm.backend.core.AiReviewRunId
 import software.medusa.codefarm.backend.core.AttemptTrigger
 import software.medusa.codefarm.backend.core.CiState
 import software.medusa.codefarm.backend.core.CommitHash
@@ -57,4 +59,35 @@ sealed interface CompleteAttemptOutcome {
 
   /** The attempt was gone or submitted already; the job ended. */
   data object Gone : CompleteAttemptOutcome
+}
+
+/** A repository of a reviewed revision: its pull request, and the commit under review. */
+data class ReviewedRepository(
+    val name: RepositoryName,
+    val pullRequest: PullRequestContext?,
+    val commit: CommitHash,
+)
+
+/** What an earlier round on the same task asked for. */
+data class EarlierRound(val revisionNumber: Int, val feedback: String)
+
+/** What an AI review round's handler needs, read when it starts. */
+data class AiReviewContext(
+    val roundId: AiReviewRoundId,
+    val runId: AiReviewRunId,
+    val title: String,
+    val spec: String,
+    val branch: String,
+    val revisionNumber: Int,
+    val summary: String,
+    val ciPassed: Boolean,
+    val repositories: List<ReviewedRepository>,
+    val earlierRounds: List<EarlierRound>,
+)
+
+sealed interface CompleteAiReviewOutcome {
+  data object Completed : CompleteAiReviewOutcome
+
+  /** The round was gone or decided already; the job ended. */
+  data object Gone : CompleteAiReviewOutcome
 }

@@ -3,20 +3,26 @@ package software.medusa.codefarm.backend.api
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.post
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
-import software.medusa.codefarm.backend.core.TaskRunId
+import software.medusa.codefarm.backend.core.UuidSerializer
 import software.medusa.codefarm.backend.service.ListRunItemsOutcome
 import software.medusa.codefarm.backend.service.ObserveRunOutcome
 import software.medusa.codefarm.backend.service.RunItemDump
 import software.medusa.codefarm.backend.service.RunService
 
-@Serializable data class ListRunItemsRequest(val id: TaskRunId, val afterIndex: Int = -1)
+/** [id] names a run of any owner: an attempt, an inquiry or an AI review round. */
+@Serializable
+data class ListRunItemsRequest(
+    @Serializable(with = UuidSerializer::class) val id: UUID,
+    val afterIndex: Int = -1,
+)
 
 @Serializable data class ListRunItemsResponse(val items: List<RunItemDump>)
 
-@Serializable data class ObserveRunRequest(val id: TaskRunId)
+@Serializable data class ObserveRunRequest(@Serializable(with = UuidSerializer::class) val id: UUID)
 
 private const val noSuchRunMessage = "There is no such run."
 

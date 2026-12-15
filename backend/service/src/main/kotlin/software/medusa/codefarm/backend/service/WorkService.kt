@@ -3,6 +3,8 @@ package software.medusa.codefarm.backend.service
 import java.time.Duration
 import java.time.Instant
 import software.medusa.codefarm.backend.channel.ChangeHerald
+import software.medusa.codefarm.backend.core.AiReviewRoundId
+import software.medusa.codefarm.backend.core.AttemptTrigger
 import software.medusa.codefarm.backend.core.CiState
 import software.medusa.codefarm.backend.core.CommitHash
 import software.medusa.codefarm.backend.core.JobId
@@ -11,6 +13,7 @@ import software.medusa.codefarm.backend.core.RepositoryName
 import software.medusa.codefarm.backend.core.RunId
 import software.medusa.codefarm.backend.core.TaskAttemptId
 import software.medusa.codefarm.backend.core.TaskId
+import software.medusa.codefarm.backend.core.Verdict
 import software.medusa.codefarm.backend.core.WorkJob
 import software.medusa.codefarm.backend.storage.AttemptStore
 import software.medusa.codefarm.backend.storage.CiStore
@@ -19,6 +22,7 @@ import software.medusa.codefarm.backend.storage.Database
 import software.medusa.codefarm.backend.storage.JobStore
 import software.medusa.codefarm.backend.storage.ReadTransaction
 import software.medusa.codefarm.backend.storage.RepositoryStore
+import software.medusa.codefarm.backend.storage.ReviewStore
 import software.medusa.codefarm.backend.storage.RunStore
 import software.medusa.codefarm.backend.storage.StoredJobClaim
 import software.medusa.codefarm.backend.storage.StoredWorkspace
@@ -57,6 +61,8 @@ internal constructor(
     private val repositories: RepositoryStore,
     private val workspaces: WorkspaceStore,
     private val ci: CiStore,
+    private val reviews: ReviewStore,
+    private val chain: TaskChain,
     private val herald: ChangeHerald,
 ) {
   /** Claims the oldest due job for [lease]; null if there is none. */
@@ -213,6 +219,8 @@ internal constructor(
       decision is Submission.Ready -> {
         jobs.finish(tx, claim.stored)
         attempts.markSubmitted(tx, id, summary, decision.ciPassed, decision.commits)
+        // In v1 an attempt a person asked for goes straight back to them
+        if (decision.trigger !is AttemptTrigger.HumanReviewTrigger) chain.startAiReview(tx, id)
         tx.afterCommit { herald.announceCycleChange(cycle.id) }
         CompleteAttemptOutcome.Completed
       }
@@ -223,7 +231,11 @@ internal constructor(
   private sealed interface Submission {
     data class Refused(val outcome: CompleteAttemptOutcome) : Submission
 
-    data class Ready(val ciPassed: Boolean, val commits: Map<RepositoryId, CommitHash>) : Submission
+    data class Ready(
+        val trigger: AttemptTrigger,
+        val ciPassed: Boolean,
+        val commits: Map<RepositoryId, CommitHash>,
+    ) : Submission
   }
 
   private fun decideSubmission(
@@ -253,9 +265,78 @@ internal constructor(
       return Submission.Refused(CompleteAttemptOutcome.CiNotGreen(states))
     }
     return Submission.Ready(
+        attempt.trigger,
         ciPassed,
         pushed.associate { (repository, commit) -> repository.id to commit },
     )
+  }
+
+  /** What a running AI review round's handler needs; null if the round is gone or decided. */
+  fun getAiReviewContext(id: AiReviewRoundId): AiReviewContext? = db.readSnapshot { tx ->
+    val cycle = reviews.findCycleOfAiReviewRound(tx, id) ?: return@readSnapshot null
+    val rounds = reviews.listAiReviewRounds(tx, cycle)
+    val round = rounds.single { it.id == id }
+    if (round.verdict != null) return@readSnapshot null
+    val cycleAttempts = attempts.listAttempts(tx, cycle).associateBy { it.id }
+    val subject = cycleAttempts.getValue(round.subjectAttemptId)
+    val revision = checkNotNull(subject.revision)
+    val task = tasks.listTasks(tx, cycle).single { it.id == subject.taskId }
+    AiReviewContext(
+        roundId = id,
+        runId = round.runId,
+        title = task.title,
+        spec = task.spec,
+        branch = task.branch,
+        revisionNumber = revision.number,
+        summary = revision.summary,
+        ciPassed = revision.ciPassed,
+        repositories =
+            task.repositories.mapNotNull { repository ->
+              revision.commitByRepository[repository.name]?.let { commit ->
+                ReviewedRepository(
+                    repository.name,
+                    repository.pullRequest?.let {
+                      PullRequestContext(it.number, it.title, it.description, it.lastPushedCommit)
+                    },
+                    commit,
+                )
+              }
+            },
+        earlierRounds =
+            rounds
+                .filter { cycleAttempts[it.subjectAttemptId]?.taskId == task.id && it.id != id }
+                .mapNotNull { earlier ->
+                  val verdict =
+                      earlier.verdict as? Verdict.ChangesRequested ?: return@mapNotNull null
+                  val number = cycleAttempts[earlier.subjectAttemptId]?.revision?.number ?: 0
+                  EarlierRound(number, verdict.feedback.text)
+                },
+    )
+  }
+
+  /**
+   * Records the round's verdict and ends the job; changes requested start the next attempt, which
+   * sees the feedback.
+   */
+  fun completeAiReview(
+      claim: JobClaim,
+      id: AiReviewRoundId,
+      verdict: Verdict,
+  ): CompleteAiReviewOutcome = db.transaction { tx ->
+    val cycle = reviews.findCycleOfAiReviewRound(tx, id)?.let { cycles.lockCycle(tx, it) }
+    val round = cycle?.let { reviews.listAiReviewRounds(tx, it.id).single { r -> r.id == id } }
+    jobs.finish(tx, claim.stored)
+    if (cycle == null || round == null || round.verdict != null) {
+      return@transaction CompleteAiReviewOutcome.Gone
+    }
+    reviews.decideAiReviewRound(tx, id, verdict)
+    if (verdict is Verdict.ChangesRequested) {
+      val task =
+          attempts.listAttempts(tx, cycle.id).single { it.id == round.subjectAttemptId }.taskId
+      chain.startAttempt(tx, task, AttemptTrigger.AiReviewTrigger(id))
+    }
+    tx.afterCommit { herald.announceCycleChange(cycle.id) }
+    CompleteAiReviewOutcome.Completed
   }
 
   /** When the next job that isn't due now will be, if any. */

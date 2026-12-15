@@ -10,6 +10,8 @@ import software.medusa.codefarm.backend.storage.AttemptStore
 import software.medusa.codefarm.backend.storage.CycleStore
 import software.medusa.codefarm.backend.storage.Database
 import software.medusa.codefarm.backend.storage.JobStore
+import software.medusa.codefarm.backend.storage.ReadTransaction
+import software.medusa.codefarm.backend.storage.ReviewStore
 import software.medusa.codefarm.backend.storage.TaskStore
 
 sealed interface DumpCycleOutcome {
@@ -65,6 +67,7 @@ internal constructor(
     private val cycles: CycleStore,
     private val tasks: TaskStore,
     private val attempts: AttemptStore,
+    private val reviews: ReviewStore,
     private val jobs: JobStore,
     private val chain: TaskChain,
     private val herald: ChangeHerald,
@@ -73,7 +76,7 @@ internal constructor(
   /** The person's cycles, in order, with a few counts. */
   fun summarizeCycles(caller: PersonId): List<CycleSummary> = db.readSnapshot { tx ->
     cycles.listCycles(tx, caller).map { cycle ->
-      summarizeCycle(cycle, tasks.listTasks(tx, cycle.id), attempts.listAttempts(tx, cycle.id))
+      summarizeCycle(cycle, readRecords(tx, cycle.id, withStuckJobs = false))
     }
   }
 
@@ -83,16 +86,18 @@ internal constructor(
     if (cycle == null || cycle.owner != caller) {
       DumpCycleOutcome.NoSuchCycle
     } else {
-      DumpCycleOutcome.Dumped(
-          assembleCycleDump(
-              cycle = cycle,
-              tasks = tasks.listTasks(tx, id),
-              attempts = attempts.listAttempts(tx, id),
-              stuckJobs = jobs.listStuckJobs(tx).map { it.job },
-          )
-      )
+      DumpCycleOutcome.Dumped(assembleCycleDump(cycle, readRecords(tx, id, withStuckJobs = true)))
     }
   }
+
+  private fun readRecords(tx: ReadTransaction, id: CycleId, withStuckJobs: Boolean) =
+      CycleRecords(
+          tasks = tasks.listTasks(tx, id),
+          attempts = attempts.listAttempts(tx, id),
+          aiReviewRounds = reviews.listAiReviewRounds(tx, id),
+          stuckJobs =
+              if (withStuckJobs) jobs.listStuckJobs(tx).map { it.job }.toSet() else emptySet(),
+      )
 
   /** Signals whenever the cycle may have changed; checked before the stream starts. */
   fun observeCycle(caller: PersonId, id: CycleId): ObserveCycleOutcome {

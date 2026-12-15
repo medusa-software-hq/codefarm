@@ -22,6 +22,7 @@ import software.medusa.codefarm.backend.service.CreateTaskOutcome
 import software.medusa.codefarm.backend.service.DumpCycleOutcome
 import software.medusa.codefarm.backend.service.TaskAttemptFinishedState
 import software.medusa.codefarm.backend.service.TaskForm
+import software.medusa.codefarm.backend.service.TaskStage
 import software.medusa.codefarm.backend.service.createServices
 import software.medusa.codefarm.backend.storage.TestDatabase
 import software.medusa.codefarm.backend.worker.agent.AgentLoop
@@ -35,6 +36,7 @@ import software.medusa.codefarm.backend.worker.github.Check
 import software.medusa.codefarm.backend.worker.github.CodeHost
 import software.medusa.codefarm.backend.worker.github.GitHub
 import software.medusa.codefarm.backend.worker.github.reportOf
+import software.medusa.codefarm.backend.worker.reviewer.AiReviewJobHandler
 import software.medusa.codefarm.backend.worker.workspace.LocalWorkspaces
 
 class AttemptJobHandlerTest {
@@ -95,6 +97,9 @@ class AttemptJobHandlerTest {
 
         override fun ciState(repository: RepositoryName, commit: CommitHash) =
             reportOf(listOf(Check("build", CiState.Success, null)))
+
+        override fun snapshot(repository: RepositoryName, branch: String, commit: CommitHash) =
+            git.snapshot(repository, branch, commit)
       }
 
   /** Plays a fixed script, one turn per call, whatever it's shown. */
@@ -160,7 +165,8 @@ class AttemptJobHandlerTest {
         git(remote, "rev-parse", branch).trim(),
     )
     assertEquals(listOf("Greet"), codeHost.opened)
-    assertNull(services.work.claimJob(Duration.ofMinutes(2)), "the job finished")
+    // The attempt's job finished, and the AI's review is next
+    assertIs<WorkJob.AiReviewJob>(claim().job)
 
     // The early submit was refused, as an ordinary output the model saw
     val outputs =
@@ -171,6 +177,97 @@ class AttemptJobHandlerTest {
     assertTrue((outputs[1].output as JsonPrimitive).content.startsWith("Error: nothing was pushed"))
     assertEquals("system", model.seen.first().first().role)
   }
+
+  private fun attemptHandler(model: Model) =
+      AttemptJobHandler(
+          services.work,
+          services.runs,
+          services.ci,
+          AgentLoop(model, services.runs),
+          workspaces,
+          codeHost,
+      )
+
+  private fun claim() = assertNotNull(services.work.claimJob(Duration.ofMinutes(2)))
+
+  private fun commitAndPush(file: String, first: Boolean) =
+      listOf(
+          ModelToolCall(
+              "run",
+              """{"command": "echo hi > $file && git add . && git commit -qm $file", """ +
+                  """"directory": "medusa-software-hq/codefarm"}""",
+          ),
+          if (first) {
+            ModelToolCall(
+                "createPullRequest",
+                """{"repository": "medusa-software-hq/codefarm", "title": "Greet", """ +
+                    """"description": "Adds a greeting"}""",
+            )
+          } else {
+            ModelToolCall("push", """{"repository": "medusa-software-hq/codefarm"}""")
+          },
+          ModelToolCall("waitForCi", "{}"),
+          ModelToolCall("submit", """{"summary": "Added $file"}"""),
+      )
+
+  @Test
+  fun `the AI requests changes, which start another attempt, and approves the rework`() =
+      runBlocking {
+        val cycle = services.cycles.summarizeCycles(person).single { it.state.isCurrent }.id
+        assertIs<CreateTaskOutcome.Created>(
+            services.tasks.createTask(person, cycle, TaskForm("Greet", "Greet", listOf(repository)))
+        )
+        services.cycles.runCycle(person, cycle)
+        attemptHandler(ScriptedModel(commitAndPush("hello.txt", first = true))).let {
+          val claim = claim()
+          it.handle(claim, assertIs<WorkJob.AttemptJob>(claim.job))
+        }
+
+        val reviewer =
+            ScriptedModel(
+                listOf(
+                    ModelToolCall("readDiff", """{"repository": "medusa-software-hq/codefarm"}"""),
+                    ModelToolCall("verdict", """{"approved": false, "feedback": "Add a test"}"""),
+                )
+            )
+        val reviews =
+            AiReviewJobHandler(services.work, AgentLoop(reviewer, services.runs), codeHost)
+        claim().let { reviews.handle(it, assertIs<WorkJob.AiReviewJob>(it.job)) }
+
+        var dump = assertIs<DumpCycleOutcome.Dumped>(services.cycles.dumpCycle(person, cycle)).dump
+        var task = dump.taskDumpById.values.single()
+        assertEquals(TaskStage.Work, task.stage)
+        val round = assertNotNull(task.executionDump?.aiReviewDump).roundDumps.single()
+        val diff =
+            services.runs
+                .listItems(round.runId)
+                .map { it.item }
+                .filterIsInstance<RunItem.ToolOutput>()
+                .first()
+        assertTrue((diff.output as JsonPrimitive).content.contains("+++ b/hello.txt"))
+
+        // The rework sees the feedback, pushes to the same pull request, and goes to round two
+        val rework = ScriptedModel(commitAndPush("test.txt", first = false))
+        attemptHandler(rework).let {
+          val claim = claim()
+          it.handle(claim, assertIs<WorkJob.AttemptJob>(claim.job))
+        }
+        val approver = ScriptedModel(listOf(ModelToolCall("verdict", """{"approved": true}""")))
+        AiReviewJobHandler(services.work, AgentLoop(approver, services.runs), codeHost).let {
+          val claim = claim()
+          it.handle(claim, assertIs<WorkJob.AiReviewJob>(claim.job))
+        }
+
+        dump = assertIs<DumpCycleOutcome.Dumped>(services.cycles.dumpCycle(person, cycle)).dump
+        task = dump.taskDumpById.values.single()
+        assertEquals(TaskStage.HumanReview, task.stage)
+        assertEquals(
+            listOf(1, 2),
+            task.executionDump?.aiReviewDump?.roundDumps?.map { it.reviewedRevision.number },
+        )
+        assertTrue(approver.seen.single()[1].content.orEmpty().contains("Add a test"))
+        assertNull(services.work.claimJob(Duration.ofMinutes(2)))
+      }
 
   private fun git(directory: Path, vararg arguments: String): String {
     val process =

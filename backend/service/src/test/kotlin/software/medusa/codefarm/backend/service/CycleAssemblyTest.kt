@@ -5,19 +5,27 @@ import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import software.medusa.codefarm.backend.core.AiReviewRoundId
+import software.medusa.codefarm.backend.core.AiReviewRunId
 import software.medusa.codefarm.backend.core.AttemptTrigger
 import software.medusa.codefarm.backend.core.CycleId
+import software.medusa.codefarm.backend.core.CycleState
+import software.medusa.codefarm.backend.core.Feedback
 import software.medusa.codefarm.backend.core.RepositoryId
 import software.medusa.codefarm.backend.core.RepositoryName
 import software.medusa.codefarm.backend.core.TaskAttemptId
 import software.medusa.codefarm.backend.core.TaskId
 import software.medusa.codefarm.backend.core.TaskRunId
+import software.medusa.codefarm.backend.core.Verdict
 import software.medusa.codefarm.backend.core.WorkJob
+import software.medusa.codefarm.backend.storage.StoredAiReviewRound
 import software.medusa.codefarm.backend.storage.StoredAttempt
 import software.medusa.codefarm.backend.storage.StoredPullRequest
+import software.medusa.codefarm.backend.storage.StoredRevision
 import software.medusa.codefarm.backend.storage.StoredTask
 import software.medusa.codefarm.backend.storage.StoredTaskRepository
 
@@ -76,8 +84,71 @@ class CycleAssemblyTest {
   @Test
   fun `marks an attempt whose job stopped retrying as stuck`() {
     val stuck = setOf<WorkJob>(WorkJob.AttemptJob(attempt(1).id))
-    val dump = assertNotNull(assembleExecutionDump(task(1), listOf(attempt(1)), stuck))
+    val dump =
+        assertNotNull(
+            assembleExecutionDump(TaskRecords(task(1), listOf(attempt(1)), emptyList(), stuck))
+        )
     assertEquals(TaskAttemptInProgressState(stuck = true), dump.initialAttemptDump.state)
-    assertNull(assembleExecutionDump(task(2), emptyList(), stuck))
+    assertNull(assembleExecutionDump(TaskRecords(task(2), emptyList(), emptyList(), stuck)))
+  }
+
+  private fun revision(number: Int) =
+      StoredRevision(number, Instant.EPOCH, "Did it", ciPassed = true, emptyMap())
+
+  @Test
+  fun `follows the chain of attempts and AI rounds to the person's review`() {
+    val roundOne = AiReviewRoundId(UUID(5, 1))
+    val initial = attempt(1).copy(revision = revision(1))
+    val followUp =
+        initial.copy(
+            id = TaskAttemptId(UUID(3, 9)),
+            runId = TaskRunId(UUID(4, 9)),
+            trigger = AttemptTrigger.AiReviewTrigger(roundOne),
+            revision = null,
+        )
+    val rounds =
+        listOf(
+            StoredAiReviewRound(
+                roundOne,
+                initial.id,
+                AiReviewRunId(UUID(6, 1)),
+                Instant.EPOCH,
+                Verdict.ChangesRequested(Feedback("Test it")),
+            )
+        )
+    val reworking = TaskRecords(task(1), listOf(initial, followUp), rounds, emptySet())
+    assertEquals(TaskStage.Work, stageOf(reworking, CycleState.Running))
+    val requested =
+        assertIs<ReviewRequestedChangesState>(
+            assertNotNull(assembleExecutionDump(reworking)?.aiReviewDump).roundDumps.single().state
+        )
+    assertEquals("Test it", requested.changeRequestMessage)
+    assertEquals(followUp.id, requested.followUpAttemptDump.id)
+
+    val submitted = followUp.copy(revision = revision(2))
+    val inReview =
+        reworking.copy(
+            attempts = listOf(initial, submitted),
+            aiReviewRounds =
+                rounds +
+                    StoredAiReviewRound(
+                        AiReviewRoundId(UUID(5, 2)),
+                        submitted.id,
+                        AiReviewRunId(UUID(6, 2)),
+                        Instant.EPOCH,
+                        null,
+                    ),
+        )
+    assertEquals(TaskStage.AiReview, stageOf(inReview, CycleState.Stopped))
+
+    val approved =
+        inReview.copy(
+            aiReviewRounds =
+                inReview.aiReviewRounds.map { it.copy(verdict = it.verdict ?: Verdict.Approved) }
+        )
+    assertEquals(TaskStage.HumanReview, stageOf(approved, CycleState.Stopped))
+    val dump = assertNotNull(assembleExecutionDump(approved))
+    assertEquals(listOf(1, 2), dump.aiReviewDump?.roundDumps?.map { it.reviewedRevision.number })
+    assertEquals(2, dump.humanReviewDump?.roundDumps?.single()?.reviewedRevision?.number)
   }
 }

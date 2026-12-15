@@ -11,6 +11,7 @@ import software.medusa.codefarm.backend.storage.Database
 import software.medusa.codefarm.backend.storage.JobStore
 import software.medusa.codefarm.backend.storage.PersonStore
 import software.medusa.codefarm.backend.storage.RepositoryStore
+import software.medusa.codefarm.backend.storage.ReviewStore
 import software.medusa.codefarm.backend.storage.RunStore
 import software.medusa.codefarm.backend.storage.TaskStore
 import software.medusa.codefarm.backend.storage.WorkspaceStore
@@ -41,7 +42,8 @@ fun createServices(
   val jobStore = JobStore()
   val runStore = RunStore()
   val ciStore = CiStore()
-  val chain = TaskChain(taskStore, attemptStore, runStore, jobStore, bell)
+  val reviewStore = ReviewStore()
+  val chain = TaskChain(taskStore, attemptStore, runStore, reviewStore, jobStore, bell)
   return Services(
       persons = PersonService(db, PersonStore(), cycleStore),
       cycles =
@@ -50,6 +52,7 @@ fun createServices(
               cycleStore,
               taskStore,
               attemptStore,
+              reviewStore,
               jobStore,
               chain,
               herald,
@@ -68,9 +71,21 @@ fun createServices(
               repositoryStore,
               WorkspaceStore(),
               ciStore,
+              reviewStore,
+              chain,
               herald,
           ),
-      runs = RunService(db, runStore, attemptStore, cycleStore, jobStore, herald, lookout),
+      runs =
+          RunService(
+              db,
+              runStore,
+              attemptStore,
+              reviewStore,
+              cycleStore,
+              jobStore,
+              herald,
+              lookout,
+          ),
       ci = CiService(db, repositoryStore, ciStore, herald, lookout),
   )
 }

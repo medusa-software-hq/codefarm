@@ -1,6 +1,8 @@
 package software.medusa.codefarm.backend.service
 
 import software.medusa.codefarm.backend.channel.JobBell
+import software.medusa.codefarm.backend.core.AiReviewRoundId
+import software.medusa.codefarm.backend.core.AiReviewRunId
 import software.medusa.codefarm.backend.core.AttemptTrigger
 import software.medusa.codefarm.backend.core.CycleId
 import software.medusa.codefarm.backend.core.TaskAttemptId
@@ -9,6 +11,7 @@ import software.medusa.codefarm.backend.core.TaskRunId
 import software.medusa.codefarm.backend.core.WorkJob
 import software.medusa.codefarm.backend.storage.AttemptStore
 import software.medusa.codefarm.backend.storage.JobStore
+import software.medusa.codefarm.backend.storage.ReviewStore
 import software.medusa.codefarm.backend.storage.RunStore
 import software.medusa.codefarm.backend.storage.StoredAttempt
 import software.medusa.codefarm.backend.storage.StoredTask
@@ -23,6 +26,7 @@ internal class TaskChain(
     private val tasks: TaskStore,
     private val attempts: AttemptStore,
     private val runs: RunStore,
+    private val reviews: ReviewStore,
     private val jobs: JobStore,
     private val bell: JobBell,
 ) {
@@ -39,6 +43,14 @@ internal class TaskChain(
     val attemptId = attempts.insertAttempt(tx, id, runId, trigger)
     enqueue(tx, WorkJob.AttemptJob(attemptId))
     return attemptId
+  }
+
+  /** Starts the AI's review of a submitted attempt, and the job that runs it. */
+  fun startAiReview(tx: Transaction, subject: TaskAttemptId): AiReviewRoundId {
+    val runId = AiReviewRunId(runs.insertRun(tx))
+    val roundId = reviews.insertAiReviewRound(tx, subject, runId)
+    enqueue(tx, WorkJob.AiReviewJob(roundId))
+    return roundId
   }
 
   /** Adds a job in the transaction of the fact that needs it, and wakes the worker after it. */

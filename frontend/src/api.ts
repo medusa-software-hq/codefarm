@@ -251,8 +251,24 @@ type WireAttemptDump = {
   readonly state: WireAttemptState;
 };
 
+type WireRevision = { readonly number: number; readonly submittedAt: string };
+
+type WireAiReviewRound = {
+  readonly reviewedRevision: WireRevision;
+  readonly runId: string;
+  readonly state:
+    | { readonly type: 'running'; readonly stuck: boolean }
+    | { readonly type: 'approved' }
+    | {
+        readonly type: 'changesRequested';
+        readonly changeRequestMessage: string;
+        readonly followUpAttemptDump: WireAttemptDump;
+      };
+};
+
 type WireExecutionDump = {
   readonly initialAttemptDump: WireAttemptDump;
+  readonly aiReviewDump: { readonly roundDumps: readonly WireAiReviewRound[] } | null;
 };
 
 type WireCycleDump = {
@@ -401,8 +417,47 @@ const attemptJobOf = (attempt: WireAttemptDump, messages: readonly Message[] = [
         produced: attempt.state.revision.number,
       };
 
-const jobsOf = (task: WireTaskDump): Job[] =>
-  task.executionDump === null ? [] : [attemptJobOf(task.executionDump.initialAttemptDump)];
+/** An AI review round as the prototype's review job. */
+const roundJobOf = (round: WireAiReviewRound, messages: readonly Message[] = []): Job => ({
+  kind: 'review',
+  state: round.state.type !== 'running' ? 'done' : round.state.stuck ? 'failed' : 'running',
+  error:
+    round.state.type === 'running' && round.state.stuck
+      ? 'The review stopped being retried.'
+      : null,
+  approved: round.state.type === 'running' ? null : round.state.type === 'approved',
+  comment: round.state.type === 'changesRequested' ? round.state.changeRequestMessage : null,
+  messages,
+  trigger: 'submitted',
+  revision: round.reviewedRevision.number,
+});
+
+/** A task's work in order: its attempts and the AI's rounds between them, with their runs. */
+type Step =
+  | { readonly kind: 'attempt'; readonly dump: WireAttemptDump; readonly trigger: JobTrigger }
+  | { readonly kind: 'round'; readonly dump: WireAiReviewRound };
+
+function stepsOf(task: WireTaskDump): Step[] {
+  const execution = task.executionDump;
+  if (execution === null) {
+    return [];
+  }
+  const steps: Step[] = [{ kind: 'attempt', dump: execution.initialAttemptDump, trigger: 'start' }];
+  for (const round of execution.aiReviewDump?.roundDumps ?? []) {
+    steps.push({ kind: 'round', dump: round });
+    if (round.state.type === 'changesRequested') {
+      steps.push({ kind: 'attempt', dump: round.state.followUpAttemptDump, trigger: 'ai_review' });
+    }
+  }
+  return steps;
+}
+
+const jobOf = (step: Step, messages: readonly Message[] = []): Job =>
+  step.kind === 'attempt'
+    ? { ...attemptJobOf(step.dump, messages), trigger: step.trigger }
+    : roundJobOf(step.dump, messages);
+
+const jobsOf = (task: WireTaskDump): Job[] => stepsOf(task).map((step) => jobOf(step));
 
 const cycleOf = (dump: WireCycleDump): Cycle => ({
   id: dump.id,
@@ -525,11 +580,14 @@ export async function getTask(id: string): Promise<Task> {
   }
   const dump = await dumpCycle(cycle);
   const task = taskOf(dump, id);
-  const attempt = dump.taskDumpById[id]?.executionDump?.initialAttemptDump;
-  if (attempt === undefined) {
+  const wire = dump.taskDumpById[id];
+  if (wire === undefined) {
     return task;
   }
-  return { ...task, jobs: [attemptJobOf(attempt, messagesOf(await listRunItems(attempt.runId)))] };
+  const jobs = await Promise.all(
+    stepsOf(wire).map(async (step) => jobOf(step, messagesOf(await listRunItems(step.dump.runId)))),
+  );
+  return { ...task, jobs };
 }
 
 /** Asks a question, or requests changes, during the person's review. */

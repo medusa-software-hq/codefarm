@@ -65,6 +65,21 @@ interface CodeHost {
 
   /** The CI state of [commit], from its check runs and commit statuses. */
   fun ciState(repository: RepositoryName, commit: CommitHash): CiReport
+
+  /** The repository at [commit], on [branch], to read as a reviewer would; close it after. */
+  fun snapshot(repository: RepositoryName, branch: String, commit: CommitHash): RepositorySnapshot
+}
+
+/** A repository at one commit, read from Git, never from a workspace. */
+interface RepositorySnapshot : AutoCloseable {
+  /** What the commit changes since it left the default branch, as a unified diff. */
+  fun diff(): String
+
+  /** The file's text at the commit; null if there's no such file. */
+  fun readFile(path: String): String?
+
+  /** The paths of the files under [folder] at the commit, `""` for all. */
+  fun listFiles(folder: String): List<String>
 }
 
 /** GitHub, reached with Git at [remoteUrlOf], and through its REST API at [apiUrl]. */
@@ -197,6 +212,34 @@ class GitHub(
     return reportOf(runs + statuses)
   }
 
+  override fun snapshot(
+      repository: RepositoryName,
+      branch: String,
+      commit: CommitHash,
+  ): RepositorySnapshot {
+    val directory = Files.createTempDirectory("codefarm-snapshot-")
+    try {
+      val git =
+          gitCall(repository) { Git.init().setBare(true).setDirectory(directory.toFile()).call() }
+      val defaultBranch = defaultBranchIn(repository, remoteRefs(repository))
+      gitCall(repository) {
+        git.fetch()
+            .setRemote(remoteUrlOf(repository))
+            .setCredentialsProvider(credentials())
+            .setRefSpecs(
+                listOf(defaultBranch, branch).distinct().map {
+                  RefSpec("+${Constants.R_HEADS}$it:${Constants.R_HEADS}$it")
+                }
+            )
+            .call()
+      }
+      return GitSnapshot(git, directory, "${Constants.R_HEADS}$defaultBranch", commit)
+    } catch (e: CodeHostException) {
+      directory.toFile().deleteRecursively()
+      throw e
+    }
+  }
+
   private fun remoteRefs(repository: RepositoryName): Map<String, Ref> =
       gitCall(repository) {
         Git.lsRemoteRepository()
@@ -223,13 +266,6 @@ class GitHub(
       directory.toFile().deleteRecursively()
     }
   }
-
-  private fun <T> gitCall(repository: RepositoryName, block: () -> T): T =
-      try {
-        block()
-      } catch (e: GitAPIException) {
-        throw CodeHostException("Git failed on `${repository.value}`: ${e.message}", e)
-      }
 
   private fun credentials(): CredentialsProvider =
       UsernamePasswordCredentialsProvider("x-access-token", token())
@@ -302,3 +338,10 @@ fun reportOf(checks: List<Check>): CiReport {
 }
 
 private fun JsonObject.string(name: String) = (get(name) as? JsonPrimitive)?.contentOrNull
+
+private fun <T> gitCall(repository: RepositoryName, block: () -> T): T =
+    try {
+      block()
+    } catch (e: GitAPIException) {
+      throw CodeHostException("Git failed on `${repository.value}`: ${e.message}", e)
+    }
