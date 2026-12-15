@@ -175,8 +175,15 @@ jobs:
 
       - name: Show the route's and its policies' status
         if: always()
+        env:
+          CONDITIONS: '{range .status.conditions[*]}  {.type}={.status} {.reason}: {.message}{"\n"}{end}'
         run: |
-          kubectl get httproute/app --namespace codefarm-gen2-production \
-            --output jsonpath='{range .status.parents[*].conditions[*]}{.type}={.status} {.reason}: {.message}{"\n"}{end}'
-          kubectl get gcpbackendpolicies,healthcheckpolicies --namespace codefarm-gen2-production \
-            --output jsonpath='{range .items[*]}{.kind}/{.metadata.name}{"\n"}{range .status.conditions[*]}  {.type}={.status} {.reason}: {.message}{"\n"}{end}{end}'
+          namespace=codefarm-gen2-production
+          kubectl get httproute/app --namespace "$namespace" \
+            --output "jsonpath={range .status.parents[*]}${CONDITIONS}{end}"
+          for kind in gcpbackendpolicies healthcheckpolicies; do
+            for name in $(kubectl get "$kind" --namespace "$namespace" --output name); do
+              echo "$name"
+              kubectl get "$name" --namespace "$namespace" --output "jsonpath=${CONDITIONS}"
+            done
+          done
