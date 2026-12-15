@@ -40,9 +40,14 @@ data class StoredTask(
     val dependsOn: List<TaskId>,
     val repositories: List<StoredTaskRepository>,
 ) {
-  /** Whether all its pull requests were published, which is what dependent tasks wait for. */
+  /**
+   * Whether its pull requests were published, which is what dependent tasks wait for. A repository
+   * the work didn't change has none.
+   */
   val isPublished: Boolean
-    get() = repositories.isNotEmpty() && repositories.all { it.pullRequest?.publishedAt != null }
+    get() =
+        repositories.any { it.pullRequest != null } &&
+            repositories.all { it.pullRequest == null || it.pullRequest.publishedAt != null }
 }
 
 /** What a person writes for a task. */
@@ -218,6 +223,19 @@ class TaskStore {
         .where(
             TASK_REPOSITORIES.TASK_ID.eq(task.value),
             TASK_REPOSITORIES.REPOSITORY_ID.eq(repository.value),
+        )
+        .execute()
+  }
+
+  /** Records that the task's pull requests are out of draft, now. */
+  fun markPublished(tx: Transaction, task: TaskId) {
+    tx.dsl
+        .update(TASK_REPOSITORIES)
+        .set(TASK_REPOSITORIES.PUBLISHED_AT, java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC))
+        .where(
+            TASK_REPOSITORIES.TASK_ID.eq(task.value),
+            TASK_REPOSITORIES.PR_NUMBER.isNotNull,
+            TASK_REPOSITORIES.PUBLISHED_AT.isNull,
         )
         .execute()
   }

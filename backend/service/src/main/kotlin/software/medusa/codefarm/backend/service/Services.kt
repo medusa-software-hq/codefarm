@@ -8,6 +8,7 @@ import software.medusa.codefarm.backend.storage.AttemptStore
 import software.medusa.codefarm.backend.storage.CiStore
 import software.medusa.codefarm.backend.storage.CycleStore
 import software.medusa.codefarm.backend.storage.Database
+import software.medusa.codefarm.backend.storage.InquiryStore
 import software.medusa.codefarm.backend.storage.JobStore
 import software.medusa.codefarm.backend.storage.PersonStore
 import software.medusa.codefarm.backend.storage.RepositoryStore
@@ -25,7 +26,71 @@ class Services(
     val work: WorkService,
     val runs: RunService,
     val ci: CiService,
+    val reviews: ReviewService,
+    val laterWork: LaterWorkService,
 )
+
+/** Every store, one of each. */
+private class Stores {
+  val cycles = CycleStore()
+  val tasks = TaskStore()
+  val attempts = AttemptStore()
+  val repositories = RepositoryStore()
+  val jobs = JobStore()
+  val runs = RunStore()
+  val ci = CiStore()
+  val reviews = ReviewStore()
+  val inquiries = InquiryStore()
+  val workspaces = WorkspaceStore()
+}
+
+/** The services the worker drives, over [db] and [stores]. */
+private class WorkWiring(
+    val db: Database,
+    val stores: Stores,
+    val herald: ChangeHerald,
+    val lookout: ChangeLookout,
+    bell: JobBell,
+) {
+  val chain = with(stores) { TaskChain(tasks, attempts, runs, reviews, inquiries, jobs, bell) }
+  val contexts =
+      with(stores) { ContextReader(tasks, attempts, runs, workspaces, reviews, inquiries) }
+
+  fun work() =
+      with(stores) {
+        WorkService(
+            db,
+            jobs,
+            cycles,
+            tasks,
+            attempts,
+            runs,
+            repositories,
+            workspaces,
+            ci,
+            reviews,
+            chain,
+            contexts,
+            herald,
+        )
+      }
+
+  fun laterWork() =
+      with(stores) {
+        LaterWorkService(
+            db,
+            jobs,
+            cycles,
+            tasks,
+            attempts,
+            reviews,
+            inquiries,
+            contexts,
+            chain,
+            herald,
+        )
+      }
+}
 
 /** Wires the services over [dataSource], announcing changes to [herald] and new jobs to [bell]. */
 fun createServices(
@@ -35,57 +100,31 @@ fun createServices(
     bell: JobBell,
 ): Services {
   val db = Database(dataSource)
-  val cycleStore = CycleStore()
-  val taskStore = TaskStore()
-  val attemptStore = AttemptStore()
-  val repositoryStore = RepositoryStore()
-  val jobStore = JobStore()
-  val runStore = RunStore()
-  val ciStore = CiStore()
-  val reviewStore = ReviewStore()
-  val chain = TaskChain(taskStore, attemptStore, runStore, reviewStore, jobStore, bell)
-  return Services(
-      persons = PersonService(db, PersonStore(), cycleStore),
-      cycles =
-          CycleService(
-              db,
-              cycleStore,
-              taskStore,
-              attemptStore,
-              reviewStore,
-              jobStore,
-              chain,
-              herald,
-              lookout,
-          ),
-      tasks = TaskService(db, cycleStore, taskStore, attemptStore, repositoryStore, herald),
-      repositories = RepositoryService(db, repositoryStore),
-      work =
-          WorkService(
-              db,
-              jobStore,
-              cycleStore,
-              taskStore,
-              attemptStore,
-              runStore,
-              repositoryStore,
-              WorkspaceStore(),
-              ciStore,
-              reviewStore,
-              chain,
-              herald,
-          ),
-      runs =
-          RunService(
-              db,
-              runStore,
-              attemptStore,
-              reviewStore,
-              cycleStore,
-              jobStore,
-              herald,
-              lookout,
-          ),
-      ci = CiService(db, repositoryStore, ciStore, herald, lookout),
-  )
+  val wiring = WorkWiring(db, Stores(), herald, lookout, bell)
+  val chain = wiring.chain
+  return with(wiring.stores) {
+    Services(
+        persons = PersonService(db, PersonStore(), cycles),
+        cycles =
+            CycleService(
+                db,
+                cycles,
+                tasks,
+                attempts,
+                reviews,
+                inquiries,
+                jobs,
+                chain,
+                herald,
+                lookout,
+            ),
+        tasks = TaskService(db, cycles, tasks, attempts, repositories, herald),
+        repositories = RepositoryService(db, repositories),
+        work = wiring.work(),
+        runs = RunService(db, runs, attempts, reviews, inquiries, cycles, jobs, herald, lookout),
+        ci = CiService(db, repositories, ci, herald, lookout),
+        reviews = ReviewService(db, cycles, tasks, attempts, reviews, inquiries, chain, herald),
+        laterWork = wiring.laterWork(),
+    )
+  }
 }

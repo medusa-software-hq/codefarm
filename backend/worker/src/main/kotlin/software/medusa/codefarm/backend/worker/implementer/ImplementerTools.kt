@@ -37,6 +37,15 @@ data class AttemptLimits(
     val maxFileLength: Int = 200_000,
 )
 
+/**
+ * What a run of the implementer is for: an attempt at the task, or an answer to a question about a
+ * submitted attempt, which explores without changing the work.
+ */
+enum class ImplementerMode {
+  Attempt,
+  Answer,
+}
+
 /** A call was wrong, or failed in a way the agent can act on; it's told why. */
 class ToolException(message: String) : RuntimeException(message)
 
@@ -49,13 +58,14 @@ class ImplementerTools(
     private val work: WorkService,
     ci: CiService,
     private val limits: AttemptLimits = AttemptLimits(),
+    private val mode: ImplementerMode = ImplementerMode.Attempt,
 ) : AgentTools {
   private val pullRequests = PullRequests(claim, context, workspace, codeHost, work, limits)
   private val ciWaiter = CiWaiter(codeHost, ci, limits)
 
   override val specs: List<ToolSpec> = implementerTools(limits)
 
-  override val terminal = setOf(submitTool)
+  override val terminal = setOf(submitTool, answerTool)
 
   override suspend fun execute(call: RunItem.ToolCall, items: List<RunItem>): JsonElement =
       try {
@@ -63,8 +73,12 @@ class ImplementerTools(
         if (unreadableArgumentsKey in arguments) {
           throw ToolException("The arguments must be a JSON object")
         }
-        if (call.tool == submitTool) submit(arguments.optionalBoolean("ignoreCi") ?: false)
-        else JsonPrimitive(execute(call.tool, arguments, items))
+        refusal(call.tool)?.let { throw ToolException(it) }
+        when (call.tool) {
+          submitTool -> submit(arguments.optionalBoolean("ignoreCi") ?: false)
+          answerTool -> answer(arguments.string("answer"))
+          else -> JsonPrimitive(execute(call.tool, arguments, items))
+        }
       } catch (e: ToolException) {
         JsonPrimitive("Error: ${e.message}")
       } catch (e: CodeHostException) {
@@ -92,6 +106,23 @@ class ImplementerTools(
                 .let { ciWaiter.waitForCi(it) }
         else -> throw ToolException("There's no tool named `$tool`")
       }
+
+  /** Why [tool] can't be called in this mode; null if it can. */
+  private fun refusal(tool: String): String? =
+      when (mode) {
+        ImplementerMode.Attempt ->
+            "There's no question to answer: answer is only for questions about a submitted attempt"
+                .takeIf { tool == answerTool }
+        ImplementerMode.Answer ->
+            ("The attempt was submitted, so its work can't change now: explore with run and " +
+                    "readFile, and reply with answer")
+                .takeIf { tool in workTools }
+      }
+
+  private fun answer(text: String): JsonElement {
+    if (text.isBlank()) throw ToolException("The answer is empty")
+    return accepted
+  }
 
   private suspend fun run(command: String, directory: String?): String {
     val result = workspace.run(command, directory ?: ".", limits.commandTimeout)
@@ -151,6 +182,8 @@ class ImplementerTools(
 
   companion object {
     const val submitTool = "submit"
+    const val answerTool = "answer"
+    private val workTools = setOf("writeFile", "createPullRequest", "push", "waitForCi", submitTool)
     const val transferFolder = ".codefarm"
     val stepTimeout = 2.minutes
   }

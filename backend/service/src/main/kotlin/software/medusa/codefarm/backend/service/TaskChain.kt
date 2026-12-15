@@ -5,11 +5,13 @@ import software.medusa.codefarm.backend.core.AiReviewRoundId
 import software.medusa.codefarm.backend.core.AiReviewRunId
 import software.medusa.codefarm.backend.core.AttemptTrigger
 import software.medusa.codefarm.backend.core.CycleId
+import software.medusa.codefarm.backend.core.InquiryId
 import software.medusa.codefarm.backend.core.TaskAttemptId
 import software.medusa.codefarm.backend.core.TaskId
 import software.medusa.codefarm.backend.core.TaskRunId
 import software.medusa.codefarm.backend.core.WorkJob
 import software.medusa.codefarm.backend.storage.AttemptStore
+import software.medusa.codefarm.backend.storage.InquiryStore
 import software.medusa.codefarm.backend.storage.JobStore
 import software.medusa.codefarm.backend.storage.ReviewStore
 import software.medusa.codefarm.backend.storage.RunStore
@@ -27,6 +29,7 @@ internal class TaskChain(
     private val attempts: AttemptStore,
     private val runs: RunStore,
     private val reviews: ReviewStore,
+    private val inquiries: InquiryStore,
     private val jobs: JobStore,
     private val bell: JobBell,
 ) {
@@ -51,6 +54,19 @@ internal class TaskChain(
     val roundId = reviews.insertAiReviewRound(tx, subject, runId)
     enqueue(tx, WorkJob.AiReviewJob(roundId))
     return roundId
+  }
+
+  /** Asks the implementer a question about a submitted attempt, and starts the job answering it. */
+  fun startInquiry(tx: Transaction, subject: TaskAttemptId, question: String): InquiryId {
+    val runId = TaskRunId(runs.insertRun(tx))
+    val id = inquiries.insertInquiry(tx, subject, question, runId)
+    enqueue(tx, WorkJob.InquiryJob(id))
+    return id
+  }
+
+  /** Starts taking the task's pull requests out of draft. */
+  fun startPublication(tx: Transaction, task: TaskId) {
+    enqueue(tx, WorkJob.PublishJob(task))
   }
 
   /** Adds a job in the transaction of the fact that needs it, and wakes the worker after it. */

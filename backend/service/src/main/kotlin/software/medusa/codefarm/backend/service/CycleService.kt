@@ -9,6 +9,7 @@ import software.medusa.codefarm.backend.core.PersonId
 import software.medusa.codefarm.backend.storage.AttemptStore
 import software.medusa.codefarm.backend.storage.CycleStore
 import software.medusa.codefarm.backend.storage.Database
+import software.medusa.codefarm.backend.storage.InquiryStore
 import software.medusa.codefarm.backend.storage.JobStore
 import software.medusa.codefarm.backend.storage.ReadTransaction
 import software.medusa.codefarm.backend.storage.ReviewStore
@@ -68,6 +69,7 @@ internal constructor(
     private val tasks: TaskStore,
     private val attempts: AttemptStore,
     private val reviews: ReviewStore,
+    private val inquiries: InquiryStore,
     private val jobs: JobStore,
     private val chain: TaskChain,
     private val herald: ChangeHerald,
@@ -95,6 +97,8 @@ internal constructor(
           tasks = tasks.listTasks(tx, id),
           attempts = attempts.listAttempts(tx, id),
           aiReviewRounds = reviews.listAiReviewRounds(tx, id),
+          humanReviews = reviews.listHumanReviews(tx, id),
+          inquiries = inquiries.listInquiries(tx, id),
           stuckJobs =
               if (withStuckJobs) jobs.listStuckJobs(tx).map { it.job }.toSet() else emptySet(),
       )

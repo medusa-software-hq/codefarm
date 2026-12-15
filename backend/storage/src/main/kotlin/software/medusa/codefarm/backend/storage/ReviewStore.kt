@@ -7,11 +7,13 @@ import software.medusa.codefarm.backend.core.AiReviewRoundId
 import software.medusa.codefarm.backend.core.AiReviewRunId
 import software.medusa.codefarm.backend.core.CycleId
 import software.medusa.codefarm.backend.core.Feedback
+import software.medusa.codefarm.backend.core.HumanReviewId
 import software.medusa.codefarm.backend.core.TaskAttemptId
 import software.medusa.codefarm.backend.core.Verdict
 import software.medusa.codefarm.backend.core.newUuid
 import software.medusa.codefarm.backend.storage.jooq.Tables.AI_REVIEW_ROUNDS
 import software.medusa.codefarm.backend.storage.jooq.Tables.ATTEMPTS
+import software.medusa.codefarm.backend.storage.jooq.Tables.HUMAN_REVIEWS
 import software.medusa.codefarm.backend.storage.jooq.Tables.TASKS
 
 /** An AI review round, as stored; its verdict is null while it runs. */
@@ -23,7 +25,15 @@ data class StoredAiReviewRound(
     val verdict: Verdict?,
 )
 
-/** Reviews of submitted attempts: the AI's rounds, and later the person's. */
+/** A person's review of an attempt, written when they decided. */
+data class StoredHumanReview(
+    val id: HumanReviewId,
+    val subjectAttemptId: TaskAttemptId,
+    val verdict: Verdict,
+    val decidedAt: Instant,
+)
+
+/** Reviews of submitted attempts: the AI's rounds and the person's. */
 class ReviewStore {
   /** Starts the AI's review of a submitted attempt, owning the run [runId]. */
   fun insertAiReviewRound(
@@ -51,6 +61,40 @@ class ReviewStore {
         .where(AI_REVIEW_ROUNDS.ID.eq(id.value), AI_REVIEW_ROUNDS.VERDICT.isNull)
         .execute()
   }
+
+  /** Records the person's review of the attempt. */
+  fun insertHumanReview(tx: Transaction, subject: TaskAttemptId, verdict: Verdict): HumanReviewId {
+    val id = HumanReviewId(newUuid())
+    tx.dsl
+        .insertInto(HUMAN_REVIEWS)
+        .set(HUMAN_REVIEWS.ID, id.value)
+        .set(HUMAN_REVIEWS.SUBJECT_ATTEMPT_ID, subject.value)
+        .set(HUMAN_REVIEWS.VERDICT, verdict.toColumn())
+        .set(HUMAN_REVIEWS.FEEDBACK, (verdict as? Verdict.ChangesRequested)?.feedback?.text)
+        .execute()
+    return id
+  }
+
+  /** The person's reviews of the cycle's tasks, oldest first. */
+  fun listHumanReviews(tx: ReadTransaction, id: CycleId): List<StoredHumanReview> =
+      tx.dsl
+          .select(HUMAN_REVIEWS.asterisk())
+          .from(HUMAN_REVIEWS)
+          .join(ATTEMPTS)
+          .on(ATTEMPTS.ID.eq(HUMAN_REVIEWS.SUBJECT_ATTEMPT_ID))
+          .join(TASKS)
+          .on(TASKS.ID.eq(ATTEMPTS.TASK_ID))
+          .where(TASKS.CYCLE_ID.eq(id.value))
+          .orderBy(HUMAN_REVIEWS.DECIDED_AT, HUMAN_REVIEWS.ID)
+          .fetch { record ->
+            val review = record.into(HUMAN_REVIEWS)
+            StoredHumanReview(
+                HumanReviewId(review.id),
+                TaskAttemptId(review.subjectAttemptId),
+                verdictOf(review.verdict, review.feedback),
+                review.decidedAt.toInstant(),
+            )
+          }
 
   /** The attempt the round that owns the run reviews, if a round owns it. */
   fun findSubjectOfRun(tx: ReadTransaction, id: java.util.UUID): TaskAttemptId? =

@@ -5,6 +5,7 @@ import software.medusa.codefarm.backend.core.AiReviewRunId
 import software.medusa.codefarm.backend.core.AttemptTrigger
 import software.medusa.codefarm.backend.core.CiState
 import software.medusa.codefarm.backend.core.CommitHash
+import software.medusa.codefarm.backend.core.InquiryId
 import software.medusa.codefarm.backend.core.RepositoryName
 import software.medusa.codefarm.backend.core.TaskAttemptId
 import software.medusa.codefarm.backend.core.TaskId
@@ -46,7 +47,23 @@ data class AttemptContext(
     val workspace: WorkspaceLink?,
     /** The generation of the workspace this run last worked in; null if it never did. */
     val runWorkspaceGeneration: Int?,
+    /** What the review that started it asked for; null for the initial attempt. */
+    val rework: Rework? = null,
 )
+
+/** A review's request for changes on a revision, which the next attempt works from. */
+data class Rework(
+    val revisionNumber: Int,
+    val summary: String,
+    val feedback: String,
+    /** Whether the person asked, rather than the AI reviewer. */
+    val byPerson: Boolean,
+    /** What the person asked about the revision before, with the answers. */
+    val inquiries: List<AnsweredInquiry>,
+)
+
+/** A question about an attempt, and its answer once there is one. */
+data class AnsweredInquiry(val id: InquiryId, val question: String, val answer: String?)
 
 sealed interface CompleteAttemptOutcome {
   data object Completed : CompleteAttemptOutcome

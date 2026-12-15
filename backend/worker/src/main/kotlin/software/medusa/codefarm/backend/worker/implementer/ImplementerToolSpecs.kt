@@ -111,8 +111,16 @@ private val submitSpec =
         ),
     )
 
+private val answerSpec =
+    ToolSpec(
+        ImplementerTools.answerTool,
+        "Answers the person's question about your submitted attempt, and ends the run. Only " +
+            "when you're asked a question.",
+        schema(listOf("answer" to property("string", "The answer, in Markdown"))),
+    )
+
 /**
  * The implementer's tools, described for the model; the same in every mode, so the prefix stays.
  */
 fun implementerTools(limits: AttemptLimits): List<ToolSpec> =
-    listOf(runTool(limits)) + fileTools + pullRequestTools + submitSpec
+    listOf(runTool(limits)) + fileTools + pullRequestTools + submitSpec + answerSpec

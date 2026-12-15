@@ -61,6 +61,7 @@ fun Application.api(services: Services, callers: CallerSource) {
       taskMethods(services.tasks)
       repositoryMethods(services.repositories)
       runMethods(services.runs)
+      reviewMethods(services.reviews)
     }
   }
 }

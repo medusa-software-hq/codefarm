@@ -63,6 +63,9 @@ interface CodeHost {
    */
   fun openPullRequest(repository: RepositoryName, branch: String, title: String, body: String): Int
 
+  /** Takes the pull request out of draft, if it's a draft. */
+  fun markReadyForReview(repository: RepositoryName, number: Int)
+
   /** The CI state of [commit], from its check runs and commit statuses. */
   fun ciState(repository: RepositoryName, commit: CommitHash): CiReport
 
@@ -170,6 +173,33 @@ class GitHub(
         ?: throw CodeHostException("GitHub didn't say which pull request it opened")
   }
 
+  override fun markReadyForReview(repository: RepositoryName, number: Int) {
+    val pull = call("GET", "/repos/${repository.value}/pulls/$number", null).jsonObject
+    if ((pull["draft"] as? JsonPrimitive)?.content != "true") return
+    val id = pull.string("node_id") ?: throw CodeHostException("GitHub gave no pull request id")
+    val answer =
+        call(
+                "POST",
+                "/graphql",
+                buildJsonObject {
+                  put(
+                      "query",
+                      JsonPrimitive(
+                          "mutation(${'$'}id: ID!) { markPullRequestReadyForReview(" +
+                              "input: {pullRequestId: ${'$'}id}) { pullRequest { isDraft } } }"
+                      ),
+                  )
+                  put("variables", buildJsonObject { put("id", JsonPrimitive(id)) })
+                },
+            )
+            .jsonObject
+    answer["errors"]?.let {
+      throw CodeHostException(
+          "GitHub refused to publish #$number: ${it.toString().take(loggedLength)}"
+      )
+    }
+  }
+
   override fun ciState(repository: RepositoryName, commit: CommitHash): CiReport {
     val runs =
         call(
@@ -247,13 +277,6 @@ class GitHub(
             .setCredentialsProvider(credentials())
             .callAsMap()
       }
-
-  private fun defaultBranchIn(repository: RepositoryName, refs: Map<String, Ref>): String {
-    val head =
-        refs[Constants.HEAD]?.takeIf { it.isSymbolic }
-            ?: throw CodeHostException("`${repository.value}` has no default branch")
-    return head.target.name.removePrefix(Constants.R_HEADS)
-  }
 
   /** Runs [block] on a bare repository of its own, deleted after. */
   private fun <T> withRepository(repository: RepositoryName, block: (Git) -> T): T {
@@ -345,3 +368,10 @@ private fun <T> gitCall(repository: RepositoryName, block: () -> T): T =
     } catch (e: GitAPIException) {
       throw CodeHostException("Git failed on `${repository.value}`: ${e.message}", e)
     }
+
+private fun defaultBranchIn(repository: RepositoryName, refs: Map<String, Ref>): String {
+  val head =
+      refs[Constants.HEAD]?.takeIf { it.isSymbolic }
+          ?: throw CodeHostException("`${repository.value}` has no default branch")
+  return head.target.name.removePrefix(Constants.R_HEADS)
+}

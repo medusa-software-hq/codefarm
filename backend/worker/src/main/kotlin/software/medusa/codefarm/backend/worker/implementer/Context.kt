@@ -2,10 +2,11 @@ package software.medusa.codefarm.backend.worker.implementer
 
 import software.medusa.codefarm.backend.core.RunItem
 import software.medusa.codefarm.backend.service.AttemptContext
+import software.medusa.codefarm.backend.service.Rework
 import software.medusa.codefarm.backend.worker.agent.ChatMessage
 import software.medusa.codefarm.backend.worker.agent.renderItems
 
-private fun prompt(text: String) = text.trimIndent().replace(Regex("(?<!\n)\n(?!\n)"), " ")
+internal fun prompt(text: String) = text.trimIndent().replace(Regex("(?<!\n)\n(?!\n)"), " ")
 
 /** What the implementer is told before every run. */
 val implementerPrompt =
@@ -63,7 +64,48 @@ fun taskBrief(context: AttemptContext): String = buildString {
       )
     }
   }
+  context.rework?.let { appendRework(it) }
 }
+
+private fun StringBuilder.appendRework(rework: Rework) {
+  appendLine()
+  appendLine("## The review of revision ${rework.revisionNumber}")
+  appendLine()
+  appendLine(
+      "An earlier attempt at the task was submitted as revision ${rework.revisionNumber}, " +
+          "with this summary:"
+  )
+  appendLine()
+  appendLine(quoted(rework.summary))
+  appendLine()
+  if (rework.inquiries.any { it.answer != null }) {
+    appendLine("The person reviewing it asked about it first:")
+    appendLine()
+    rework.inquiries
+        .filter { it.answer != null }
+        .forEach {
+          appendLine("Question:")
+          appendLine(quoted(it.question))
+          appendLine("Answer:")
+          appendLine(quoted(it.answer.orEmpty()))
+          appendLine()
+        }
+  }
+  appendLine(
+      (if (rework.byPerson) "The person reviewing it" else "The AI reviewer") +
+          " asked for changes:"
+  )
+  appendLine()
+  appendLine(quoted(rework.feedback))
+  appendLine()
+  appendLine(
+      "Its work is on the task's branch, as last pushed, with its pull requests open. Carry on " +
+          "from there: make the changes asked for, push them, and submit again."
+  )
+}
+
+/** [text] as a Markdown quote. */
+internal fun quoted(text: String): String = text.trim().lines().joinToString("\n") { "> $it" }
 
 /** A note about the workspace, to show at the point in the run where it became true. */
 data class WorkspaceNote(val atIndex: Int, val text: String)

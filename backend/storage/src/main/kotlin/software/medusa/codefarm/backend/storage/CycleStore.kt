@@ -32,6 +32,16 @@ class CycleStore {
       }
 
   /** The cycle of the task, locked as [lockCycle] does. */
+  /** The cycle the task is in; null if the task is gone. */
+  fun findCycleOfTask(tx: ReadTransaction, id: TaskId): CycleId? =
+      tx.dsl
+          .select(TASKS.CYCLE_ID)
+          .from(TASKS)
+          .where(TASKS.ID.eq(id.value))
+          .fetchOne()
+          ?.value1()
+          ?.let(::CycleId)
+
   fun lockCycleOf(tx: Transaction, id: TaskId): StoredCycle? =
       tx.dsl
           .select(CYCLES.asterisk())

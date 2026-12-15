@@ -241,7 +241,7 @@ type WireAttemptState =
   | { readonly type: 'inProgress'; readonly stuck: boolean }
   | {
       readonly type: 'finished';
-      readonly revision: { readonly number: number; readonly submittedAt: string };
+      readonly revision: WireRevision;
     };
 
 type WireAttemptDump = {
@@ -251,7 +251,11 @@ type WireAttemptDump = {
   readonly state: WireAttemptState;
 };
 
-type WireRevision = { readonly number: number; readonly submittedAt: string };
+type WireRevision = {
+  readonly number: number;
+  readonly submittedAt: string;
+  readonly summary: string;
+};
 
 type WireAiReviewRound = {
   readonly reviewedRevision: WireRevision;
@@ -266,9 +270,38 @@ type WireAiReviewRound = {
       };
 };
 
+type WireInquiry = {
+  readonly questionMessage: string;
+  readonly runId: string;
+  readonly state:
+    | { readonly type: 'running'; readonly stuck: boolean }
+    | { readonly type: 'answered'; readonly answerMessage: string };
+};
+
+type WireHumanReviewRound = {
+  readonly reviewedRevision: WireRevision;
+  readonly inquiryDumps: readonly WireInquiry[];
+  readonly state:
+    | { readonly type: 'inReview' }
+    | { readonly type: 'approved' }
+    | {
+        readonly type: 'changesRequested';
+        readonly changeRequestMessage: string;
+        readonly followUpAttemptDump: WireAttemptDump;
+      };
+};
+
+type WirePublication = {
+  readonly state:
+    | { readonly type: 'inProgress'; readonly stuck: boolean }
+    | { readonly type: 'finished'; readonly finishedAt: string };
+};
+
 type WireExecutionDump = {
   readonly initialAttemptDump: WireAttemptDump;
   readonly aiReviewDump: { readonly roundDumps: readonly WireAiReviewRound[] } | null;
+  readonly humanReviewDump: { readonly roundDumps: readonly WireHumanReviewRound[] } | null;
+  readonly publicationDump: WirePublication | null;
 };
 
 type WireCycleDump = {
@@ -410,7 +443,7 @@ const attemptJobOf = (attempt: WireAttemptDump, messages: readonly Message[] = [
     : {
         kind: 'work',
         state: 'done',
-        messages,
+        messages: [...messages, { role: 'assistant', content: attempt.state.revision.summary }],
         trigger: 'start',
         startedAt: attempt.startedAt,
         endedAt: attempt.state.revision.submittedAt,
@@ -432,10 +465,70 @@ const roundJobOf = (round: WireAiReviewRound, messages: readonly Message[] = [])
   revision: round.reviewedRevision.number,
 });
 
-/** A task's work in order: its attempts and the AI's rounds between them, with their runs. */
+/** A question the person asked during their review, as the prototype's job: the question first. */
+const inquiryJobOf = (
+  inquiry: WireInquiry,
+  revision: number,
+  messages: readonly Message[],
+): Job => ({
+  kind: 'work',
+  state: inquiry.state.type === 'answered' ? 'done' : inquiry.state.stuck ? 'failed' : 'running',
+  error:
+    inquiry.state.type === 'running' && inquiry.state.stuck
+      ? 'The answer stopped being retried.'
+      : null,
+  messages: [
+    { role: 'user', content: inquiry.questionMessage },
+    ...messages,
+    ...(inquiry.state.type === 'answered'
+      ? [{ role: 'assistant' as const, content: inquiry.state.answerMessage }]
+      : []),
+  ],
+  trigger: 'question',
+  revision,
+});
+
+/** Publishing the approved work, as the prototype's job. */
+const publishJobOf = (publication: WirePublication): Job => ({
+  kind: 'publish',
+  state:
+    publication.state.type === 'finished' ? 'done' : publication.state.stuck ? 'failed' : 'running',
+  error:
+    publication.state.type === 'inProgress' && publication.state.stuck
+      ? 'Publishing stopped being retried.'
+      : null,
+  messages: [],
+  trigger: 'approved',
+  endedAt: publication.state.type === 'finished' ? publication.state.finishedAt : null,
+});
+
+/**
+ * A task's work in order: its attempts, the AI's rounds between them, then the person's rounds with
+ * their questions and the attempts they asked for, and publication; each with its run, if any.
+ */
 type Step =
-  | { readonly kind: 'attempt'; readonly dump: WireAttemptDump; readonly trigger: JobTrigger }
-  | { readonly kind: 'round'; readonly dump: WireAiReviewRound };
+  | {
+      readonly kind: 'attempt';
+      readonly dump: WireAttemptDump;
+      readonly trigger: JobTrigger;
+      /** The person's request that started it, shown first. */
+      readonly request?: string;
+    }
+  | { readonly kind: 'round'; readonly dump: WireAiReviewRound }
+  | { readonly kind: 'inquiry'; readonly dump: WireInquiry; readonly revision: number }
+  | { readonly kind: 'publish'; readonly dump: WirePublication };
+
+/** The run a step's log comes from; publication has none. */
+const runOf = (step: Step): string | null => {
+  switch (step.kind) {
+    case 'publish':
+      return null;
+    case 'attempt':
+    case 'round':
+    case 'inquiry':
+      return step.dump.runId;
+  }
+};
 
 function stepsOf(task: WireTaskDump): Step[] {
   const execution = task.executionDump;
@@ -449,13 +542,51 @@ function stepsOf(task: WireTaskDump): Step[] {
       steps.push({ kind: 'attempt', dump: round.state.followUpAttemptDump, trigger: 'ai_review' });
     }
   }
+  for (const round of execution.humanReviewDump?.roundDumps ?? []) {
+    for (const inquiry of round.inquiryDumps) {
+      steps.push({ kind: 'inquiry', dump: inquiry, revision: round.reviewedRevision.number });
+    }
+    if (round.state.type === 'changesRequested') {
+      steps.push({
+        kind: 'attempt',
+        dump: round.state.followUpAttemptDump,
+        trigger: 'human_review',
+        request: round.state.changeRequestMessage,
+      });
+    }
+  }
+  if (execution.publicationDump !== null) {
+    steps.push({ kind: 'publish', dump: execution.publicationDump });
+  }
   return steps;
 }
 
-const jobOf = (step: Step, messages: readonly Message[] = []): Job =>
-  step.kind === 'attempt'
-    ? { ...attemptJobOf(step.dump, messages), trigger: step.trigger }
-    : roundJobOf(step.dump, messages);
+function jobOf(step: Step, messages: readonly Message[] = []): Job {
+  switch (step.kind) {
+    case 'attempt': {
+      const request: Message[] =
+        step.request === undefined ? [] : [{ role: 'user', content: step.request }];
+      return { ...attemptJobOf(step.dump, [...request, ...messages]), trigger: step.trigger };
+    }
+    case 'round':
+      return roundJobOf(step.dump, messages);
+    case 'inquiry':
+      return inquiryJobOf(step.dump, step.revision, messages);
+    case 'publish':
+      return publishJobOf(step.dump);
+  }
+}
+
+/** The attempt the person reviews: the task's last, submitted. */
+function reviewedAttemptOf(task: WireTaskDump): string {
+  const attempt = stepsOf(task)
+    .flatMap((step) => (step.kind === 'attempt' ? [step.dump] : []))
+    .at(-1);
+  if (task.stage !== 'humanReview' || attempt === undefined) {
+    throw new ApiError('not_in_human_review', "The task isn't waiting for your review.");
+  }
+  return attempt.id;
+}
 
 const jobsOf = (task: WireTaskDump): Job[] => stepsOf(task).map((step) => jobOf(step));
 
@@ -585,18 +716,44 @@ export async function getTask(id: string): Promise<Task> {
     return task;
   }
   const jobs = await Promise.all(
-    stepsOf(wire).map(async (step) => jobOf(step, messagesOf(await listRunItems(step.dump.runId)))),
+    stepsOf(wire).map(async (step) => {
+      const run = runOf(step);
+      return jobOf(step, run === null ? [] : messagesOf(await listRunItems(run)));
+    }),
   );
   return { ...task, jobs };
 }
 
-/** Asks a question, or requests changes, during the person's review. */
-export const sendFeedback = (_id: string, _content: string, _kind?: 'changes' | 'question') =>
-  notYet('Reviewing');
+/** The attempt the person reviews in the task, read afresh. */
+async function reviewedAttempt(task: string): Promise<string> {
+  const cycle = cycleOfTask.get(task);
+  const wire = cycle === undefined ? undefined : (await dumpCycle(cycle)).taskDumpById[task];
+  if (wire === undefined) {
+    throw new ApiError('no_such_task', 'There is no such task.');
+  }
+  return reviewedAttemptOf(wire);
+}
+
+/** Asks the agent a question, or requests changes, during the person's review of a task. */
+export async function sendFeedback(id: string, content: string, kind?: 'changes' | 'question') {
+  const attemptId = await reviewedAttempt(id);
+  if (kind === 'question') {
+    await call<object>('askInquiry', { attemptId, question: content });
+  } else {
+    await call<object>('submitHumanReview', {
+      attemptId,
+      verdict: { type: 'changesRequested', feedback: content },
+    });
+  }
+}
 
 export const retry = (_id: string) => notYet('Retrying');
 
-export const approve = (_id: string, _comment?: string) => notYet('Approving');
+/** Approves the task's work, which publishes it; the comment isn't kept. */
+export async function approve(id: string, _comment?: string) {
+  const attemptId = await reviewedAttempt(id);
+  await call<object>('submitHumanReview', { attemptId, verdict: { type: 'approved' } });
+}
 
 export const cancel = (_id: string) => notYet('Stopping a task');
 

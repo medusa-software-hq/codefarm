@@ -15,11 +15,22 @@ import software.medusa.codefarm.backend.channel.InMemoryChannel
 import software.medusa.codefarm.backend.channel.InMemoryJobBell
 import software.medusa.codefarm.backend.core.CiState
 import software.medusa.codefarm.backend.core.CommitHash
+import software.medusa.codefarm.backend.core.CycleId
+import software.medusa.codefarm.backend.core.CycleState
+import software.medusa.codefarm.backend.core.Feedback
 import software.medusa.codefarm.backend.core.RepositoryName
+import software.medusa.codefarm.backend.core.RunId
 import software.medusa.codefarm.backend.core.RunItem
+import software.medusa.codefarm.backend.core.TaskAttemptId
+import software.medusa.codefarm.backend.core.Verdict
 import software.medusa.codefarm.backend.core.WorkJob
+import software.medusa.codefarm.backend.service.AskInquiryOutcome
 import software.medusa.codefarm.backend.service.CreateTaskOutcome
 import software.medusa.codefarm.backend.service.DumpCycleOutcome
+import software.medusa.codefarm.backend.service.InquiryAnsweredState
+import software.medusa.codefarm.backend.service.JobClaim
+import software.medusa.codefarm.backend.service.ReviewRequestedChangesState
+import software.medusa.codefarm.backend.service.SubmitHumanReviewOutcome
 import software.medusa.codefarm.backend.service.TaskAttemptFinishedState
 import software.medusa.codefarm.backend.service.TaskForm
 import software.medusa.codefarm.backend.service.TaskStage
@@ -36,6 +47,7 @@ import software.medusa.codefarm.backend.worker.github.Check
 import software.medusa.codefarm.backend.worker.github.CodeHost
 import software.medusa.codefarm.backend.worker.github.GitHub
 import software.medusa.codefarm.backend.worker.github.reportOf
+import software.medusa.codefarm.backend.worker.publisher.PublishJobHandler
 import software.medusa.codefarm.backend.worker.reviewer.AiReviewJobHandler
 import software.medusa.codefarm.backend.worker.workspace.LocalWorkspaces
 
@@ -73,6 +85,7 @@ class AttemptJobHandlerTest {
       object : CodeHost {
         private val git = GitHub(token = { "unused" }, remoteUrlOf = { remote.toString() })
         val opened = mutableListOf<String>()
+        val published = mutableListOf<Int>()
 
         override fun cloneUrl(repository: RepositoryName) = remote.toString()
 
@@ -93,6 +106,10 @@ class AttemptJobHandlerTest {
         ): Int {
           opened += title
           return 7
+        }
+
+        override fun markReadyForReview(repository: RepositoryName, number: Int) {
+          published += number
         }
 
         override fun ciState(repository: RepositoryName, commit: CommitHash) =
@@ -268,6 +285,119 @@ class AttemptJobHandlerTest {
         assertTrue(approver.seen.single()[1].content.orEmpty().contains("Add a test"))
         assertNull(services.work.claimJob(Duration.ofMinutes(2)))
       }
+
+  private fun dumpTask(cycle: CycleId) =
+      assertIs<DumpCycleOutcome.Dumped>(services.cycles.dumpCycle(person, cycle))
+          .dump
+          .taskDumpById
+          .values
+          .single()
+
+  private suspend fun handleNext(handle: suspend (JobClaim) -> Unit) = handle(claim())
+
+  /** A running cycle with one task, whose first attempt the AI approved; answers the attempt. */
+  private suspend fun approvedByAi(cycle: CycleId): TaskAttemptId {
+    assertIs<CreateTaskOutcome.Created>(
+        services.tasks.createTask(person, cycle, TaskForm("Greet", "Greet", listOf(repository)))
+    )
+    services.cycles.runCycle(person, cycle)
+    val implementer = attemptHandler(ScriptedModel(commitAndPush("hello.txt", first = true)))
+    handleNext { implementer.handle(it, assertIs<WorkJob.AttemptJob>(it.job)) }
+    val approver = ScriptedModel(listOf(ModelToolCall("verdict", """{"approved": true}""")))
+    val reviewer = AiReviewJobHandler(services.work, AgentLoop(approver, services.runs), codeHost)
+    handleNext { reviewer.handle(it, assertIs<WorkJob.AiReviewJob>(it.job)) }
+    return assertNotNull(dumpTask(cycle).executionDump).initialAttemptDump.id
+  }
+
+  private suspend fun answerInquiry(model: Model) {
+    val handler =
+        InquiryJobHandler(
+            services.work,
+            services.laterWork,
+            services.runs,
+            services.ci,
+            AgentLoop(model, services.runs),
+            workspaces,
+            codeHost,
+        )
+    handleNext { handler.handle(it, assertIs<WorkJob.InquiryJob>(it.job)) }
+  }
+
+  private fun firstOutput(run: RunId) =
+      services.runs
+          .listItems(run)
+          .map { it.item }
+          .filterIsInstance<RunItem.ToolOutput>()
+          .first()
+          .output
+          .toString()
+
+  @Test
+  fun `a person's question is answered in answer mode, where pushing is refused`() = runBlocking {
+    val cycle = services.cycles.summarizeCycles(person).single { it.state.isCurrent }.id
+    val first = approvedByAi(cycle)
+    assertIs<AskInquiryOutcome.Asked>(services.reviews.askInquiry(person, first, "Why?"))
+    assertEquals(
+        SubmitHumanReviewOutcome.InquiryOpen,
+        services.reviews.submitHumanReview(person, first, Verdict.Approved),
+    )
+    val answerer =
+        ScriptedModel(
+            listOf(
+                ModelToolCall("push", """{"repository": "medusa-software-hq/codefarm"}"""),
+                ModelToolCall("answer", """{"answer": "Because"}"""),
+            )
+        )
+    answerInquiry(answerer)
+    val round = assertNotNull(dumpTask(cycle).executionDump?.humanReviewDump).roundDumps.single()
+    val inquiry = round.inquiryDumps.single()
+    assertEquals(InquiryAnsweredState("Because"), inquiry.state)
+    assertTrue(answerer.seen.first().any { it.content.orEmpty().contains("Why?") })
+    assertTrue(firstOutput(inquiry.runId).contains("can't change"))
+  }
+
+  @Test
+  fun `a person requests changes, and approves the rework, which is published`() = runBlocking {
+    val cycle = services.cycles.summarizeCycles(person).single { it.state.isCurrent }.id
+    val first = approvedByAi(cycle)
+    assertIs<AskInquiryOutcome.Asked>(services.reviews.askInquiry(person, first, "Why?"))
+    answerInquiry(ScriptedModel(listOf(ModelToolCall("answer", """{"answer": "Because"}"""))))
+
+    // The changes the person asks for start a rework that skips the AI review
+    assertEquals(
+        SubmitHumanReviewOutcome.Submitted,
+        services.reviews.submitHumanReview(
+            person,
+            first,
+            Verdict.ChangesRequested(Feedback("Say hello louder")),
+        ),
+    )
+    val rework = ScriptedModel(commitAndPush("loud.txt", first = false))
+    val implementer = attemptHandler(rework)
+    handleNext { implementer.handle(it, assertIs<WorkJob.AttemptJob>(it.job)) }
+    val brief = rework.seen.first()[1].content.orEmpty()
+    assertTrue(brief.contains("Say hello louder") && brief.contains("Because"), brief)
+    val task = dumpTask(cycle)
+    assertEquals(TaskStage.HumanReview, task.stage)
+    val round = assertNotNull(task.executionDump?.humanReviewDump).roundDumps.first()
+    val second = assertIs<ReviewRequestedChangesState>(round.state).followUpAttemptDump.id
+
+    // Approval publishes the pull request, and the cycle's last task makes it done
+    assertEquals(
+        SubmitHumanReviewOutcome.Submitted,
+        services.reviews.submitHumanReview(person, second, Verdict.Approved),
+    )
+    assertEquals(TaskStage.Publication, dumpTask(cycle).stage)
+    val publisher = PublishJobHandler(services.work, services.laterWork, codeHost)
+    handleNext { publisher.handle(it, assertIs<WorkJob.PublishJob>(it.job)) }
+    assertEquals(TaskStage.Published, dumpTask(cycle).stage)
+    assertEquals(listOf(7), codeHost.published)
+    assertEquals(
+        CycleState.Done,
+        services.cycles.summarizeCycles(person).single { it.id == cycle }.state,
+    )
+    assertNull(services.work.claimJob(Duration.ofMinutes(2)))
+  }
 
   private fun git(directory: Path, vararg arguments: String): String {
     val process =

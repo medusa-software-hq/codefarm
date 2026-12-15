@@ -16,6 +16,8 @@ import software.medusa.codefarm.backend.worker.agent.ChatCompletionsModel
 import software.medusa.codefarm.backend.worker.agent.ModelSettings
 import software.medusa.codefarm.backend.worker.github.CodeHost
 import software.medusa.codefarm.backend.worker.implementer.AttemptJobHandler
+import software.medusa.codefarm.backend.worker.implementer.InquiryJobHandler
+import software.medusa.codefarm.backend.worker.publisher.PublishJobHandler
 import software.medusa.codefarm.backend.worker.reviewer.AiReviewJobHandler
 import software.medusa.codefarm.backend.worker.workspace.Workspaces
 
@@ -56,6 +58,16 @@ fun startWorker(services: Services, bell: JobBell, settings: WorkerSettings): Wo
               settings.codeHost,
           ),
           AiReviewJobHandler(services.work, loop, settings.codeHost),
+          InquiryJobHandler(
+              services.work,
+              services.laterWork,
+              services.runs,
+              services.ci,
+              loop,
+              settings.workspaces,
+              settings.codeHost,
+          ),
+          PublishJobHandler(services.work, services.laterWork, settings.codeHost),
       )
   val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
   scope.launch { Dispatcher(services.work, bell, handlers, settings.dispatcher).run() }

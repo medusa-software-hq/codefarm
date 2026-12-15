@@ -15,6 +15,7 @@ import software.medusa.codefarm.backend.core.TaskRunId
 import software.medusa.codefarm.backend.storage.AttemptStore
 import software.medusa.codefarm.backend.storage.CycleStore
 import software.medusa.codefarm.backend.storage.Database
+import software.medusa.codefarm.backend.storage.InquiryStore
 import software.medusa.codefarm.backend.storage.JobStore
 import software.medusa.codefarm.backend.storage.ReviewStore
 import software.medusa.codefarm.backend.storage.RunStore
@@ -47,6 +48,7 @@ internal constructor(
     private val runs: RunStore,
     private val attempts: AttemptStore,
     private val reviews: ReviewStore,
+    private val inquiries: InquiryStore,
     private val cycles: CycleStore,
     private val jobs: JobStore,
     private val herald: ChangeHerald,
@@ -56,7 +58,9 @@ internal constructor(
   fun listRunItems(caller: PersonId, id: UUID, afterIndex: Int = -1): ListRunItemsOutcome =
       db.readSnapshot { tx ->
         val attempt =
-            attempts.findAttemptOfRun(tx, TaskRunId(id)) ?: reviews.findSubjectOfRun(tx, id)
+            attempts.findAttemptOfRun(tx, TaskRunId(id))
+                ?: reviews.findSubjectOfRun(tx, id)
+                ?: inquiries.findSubjectOfRun(tx, id)
         val cycle =
             attempt?.let { attempts.findCycleOfAttempt(tx, it) }?.let { cycles.getCycle(tx, it) }
         if (cycle == null || cycle.owner != caller) {

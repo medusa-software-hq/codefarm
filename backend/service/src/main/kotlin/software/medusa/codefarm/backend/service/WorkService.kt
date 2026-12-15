@@ -63,6 +63,7 @@ internal constructor(
     private val ci: CiStore,
     private val reviews: ReviewStore,
     private val chain: TaskChain,
+    private val contexts: ContextReader,
     private val herald: ChangeHerald,
 ) {
   /** Claims the oldest due job for [lease]; null if there is none. */
@@ -94,43 +95,8 @@ internal constructor(
   /** What a pending attempt's handler needs; null if the attempt is gone or submitted. */
   fun getAttemptContext(id: TaskAttemptId): AttemptContext? = db.readSnapshot { tx ->
     val cycle = attempts.findCycleOfAttempt(tx, id) ?: return@readSnapshot null
-    val cycleAttempts = attempts.listAttempts(tx, cycle)
-    val attempt = cycleAttempts.single { it.id == id }
-    if (attempt.revision != null) return@readSnapshot null
-    val cycleTasks = tasks.listTasks(tx, cycle).associateBy { it.id }
-    val task = cycleTasks.getValue(attempt.taskId)
-    AttemptContext(
-        attemptId = id,
-        runId = attempt.runId,
-        taskId = task.id,
-        title = task.title,
-        spec = task.spec,
-        branch = task.branch,
-        trigger = attempt.trigger,
-        repositories =
-            task.repositories.map { repository ->
-              TaskRepositoryContext(
-                  repository.name,
-                  repository.pullRequest?.let {
-                    PullRequestContext(it.number, it.title, it.description, it.lastPushedCommit)
-                  },
-              )
-            },
-        dependencies =
-            task.dependsOn.mapNotNull(cycleTasks::get).map { dependency ->
-              DependencyContext(
-                  dependency.title,
-                  dependency.branch,
-                  dependency.repositories.map { it.name },
-              )
-            },
-        workspace =
-            workspaces
-                .getWorkspace(tx, task.id)
-                ?.takeIf { it.live }
-                ?.let { WorkspaceLink(it.generation, it.provider, it.externalRef) },
-        runWorkspaceGeneration = runs.getWorkspaceGeneration(tx, attempt.runId.value),
-    )
+    val pending = attempts.listAttempts(tx, cycle).any { it.id == id && it.revision == null }
+    if (pending) contexts.attemptContext(tx, cycle, id) else null
   }
 
   /** The generation of the task's last workspace, live or collected; 0 if it never had one. */
