@@ -33,4 +33,4 @@ tasks:
     desc: Run the service on port 8080
     interactive: true
     cmds:
-      - ./gradlew :backend:main-all:run --console=plain
+      - ./gradlew :backend:main-all:runLocal --console=plain

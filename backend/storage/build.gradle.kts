@@ -10,7 +10,7 @@ dependencies {
   implementation(libs.jooq)
   implementation(libs.flyway.core)
   implementation(libs.flyway.postgresql)
-  implementation(libs.hikari)
+  api(libs.hikari)
   runtimeOnly(libs.postgresql)
 
   testImplementation(libs.kotlin.test)

@@ -1,22 +1,13 @@
 plugins {
   alias(libs.plugins.kotlin.jvm)
-  alias(libs.plugins.ksp)
-  alias(libs.plugins.micronaut.library)
+  alias(libs.plugins.kotlin.serialization)
 }
 
-// What the service and the worker both use: logs Cloud Logging reads, and their settings from the
-// environment
+// What every entry point uses: logs Cloud Logging reads, and settings from the environment or
+// Secret Manager
 dependencies {
-  implementation("io.micronaut.serde:micronaut-serde-jackson")
-  api("ch.qos.logback:logback-classic")
+  api(libs.kotlinx.serialization.json)
+  api(libs.logback.classic)
 
   testImplementation(libs.kotlin.test)
-}
-
-micronaut {
-  testRuntime("junit5")
-  processing {
-    incremental(true)
-    annotations("software.medusa.codefarm.*")
-  }
 }
