@@ -17,7 +17,6 @@ import io.ktor.server.routing.routing
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.slf4j.MDCContext
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.Serializable
 import software.medusa.codefarm.backend.common.callerEmailKey
 import software.medusa.codefarm.backend.common.traceIdKey
 import software.medusa.codefarm.backend.service.Services
@@ -30,10 +29,6 @@ interface ApiHandle : AutoCloseable {
 
 /** The trace context header, as the W3C defines it; its second field is the trace ID. */
 private val traceparentPattern = Regex("^[0-9a-f]{2}-([0-9a-f]{32})-[0-9a-f]{16}-[0-9a-f]{2}$")
-
-@Serializable data class SayHelloRequest(val name: String)
-
-@Serializable data class SayHelloResponse(val message: String)
 
 /** The API's routes: `/healthz` for the load balancer, and every method under `/api/`. */
 fun Application.api(services: Services, callers: CallerSource) {
@@ -62,9 +57,6 @@ fun Application.api(services: Services, callers: CallerSource) {
         this.persons = services.persons
       }
 
-      rpc("sayHello") { _, request: SayHelloRequest ->
-        ok(SayHelloResponse("Hello, ${request.name}, from Codefarm gen2"))
-      }
       cycleMethods(services.cycles)
       taskMethods(services.tasks)
       repositoryMethods(services.repositories)

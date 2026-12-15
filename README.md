@@ -26,7 +26,7 @@ IAP signs people in, and the service tells them by the email IAP names; someone 
 The service reads its secrets (the database's URL now; later the model's key, the GitHub token and webhook secret, and the Sprites token) from Secret Manager in the production project at startup, as `service@` through Workload Identity. An init container of the same image migrates the database before each new version starts.
 
 - The **service** (`backend/main-all`) answers the API and, later, runs the background work, in one process, over a Neon PostgreSQL. It's an image of its own, built with Jib.
-- The **frontend** (`frontend`) is a React app built with Vite, served by nginx from an image of its own.
+- The **frontend** (`frontend`) is a React app built with Vite, served by nginx from an image of its own. Its UI (`src/ui`) comes from the prototype of PR 43; `src/api.ts` reads the service's dumps into the shapes it draws, and follows a cycle through `observeCycle`.
 
 ## Deployment
 

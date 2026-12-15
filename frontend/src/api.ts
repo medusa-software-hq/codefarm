@@ -1,30 +1,505 @@
+// The service's RPC API, and the shapes the UI draws. The UI came from the prototype, whose shapes
+// it keeps for now; the functions below read gen2's dumps into them
+
+/** A call of a tool the agent made, which a `tool` message with the same `id` answers. */
+export type ToolCall = {
+  readonly id: string;
+  readonly function: { readonly name: string; readonly arguments: string };
+};
+
+/** A message of a task's log, in the shape of OpenAI's chat completions API. */
+export type Message = {
+  readonly role: 'user' | 'assistant' | 'tool';
+  readonly content?: string;
+  readonly tool_calls?: readonly ToolCall[];
+  readonly tool_call_id?: string;
+};
+
+export type JobState = 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
+
 /**
- * Calls a method of the service's RPC API, at `/api/<method>`, by `POST`, with its arguments as a
+ * What a task is doing: it's a draft while its cycle is edited, it waits for the tasks it depends
+ * on to be published, its agent works on it, an AI or the person reviews the work it submitted, or
+ * the work is being published, or was.
+ */
+export type Stage =
+  | 'draft'
+  | 'waiting'
+  | 'work'
+  | 'ai_review'
+  | 'human_review'
+  | 'publish'
+  | 'published';
+
+/** Another task, related to the one seen. */
+export type TaskLink = { readonly id: string; readonly title: string; readonly stage: Stage };
+
+/** A task as its cycle's graph shows it. */
+export type TaskNode = {
+  readonly id: string;
+  readonly title: string;
+  readonly stage: Stage;
+  /** How its latest job went. */
+  readonly state: JobState | null;
+  /** The tasks it depends on: the graph's edges into it. */
+  readonly dependsOn: readonly string[];
+};
+
+/**
+ * Where a cycle is in the person's sequence: `past`; the current one, being edited, running, or
+ * done once all its tasks were published; or a draft of one to come. Only the current cycle runs,
+ * and a cycle's graph changes only while it's a draft or the current one being edited.
+ */
+export type CycleState = 'past' | 'editing' | 'running' | 'done' | 'draft';
+
+/** A cycle of the person's sequence, as its list shows it. */
+export type CycleSummary = {
+  readonly id: string;
+  /** Where it is in the sequence, from 1. */
+  readonly number: number;
+  readonly state: CycleState;
+  /** How many tasks it has. */
+  readonly tasks: number;
+  /** How many of them were published. */
+  readonly published: number;
+};
+
+export type Cycle = {
+  readonly id: string;
+  readonly number: number;
+  readonly state: CycleState;
+  /** Its tasks, in the order they were added. */
+  readonly tasks: readonly TaskNode[];
+};
+
+/** Whether a cycle in [state] is the current one. */
+export const isCurrent = (state: CycleState) =>
+  state === 'editing' || state === 'running' || state === 'done';
+
+/** Whether a cycle in [state] has a graph that can change. */
+export const isEditable = (state: CycleState) => state === 'editing' || state === 'draft';
+
+/** A job of a task: a run of its agent, a review by an AI, or publishing it. */
+export type Job = {
+  readonly kind: 'work' | 'review' | 'publish';
+  readonly state: JobState;
+  /** What the agent is writing. */
+  readonly partial?: string | null;
+  /** What the worker is doing besides asking the model, e.g. starting the sandbox. */
+  readonly step?: string | null;
+  readonly error?: string | null;
+  /** What a review concluded: whether it approved the work, or asked for changes. */
+  readonly approved?: boolean | null;
+  /** Its log: what started it, and what its agent did. */
+  readonly messages: readonly Message[];
+  /**
+   * What started it, which the redesign's timeline sorts jobs by: the cycle running (`start`), the
+   * person answering the agent (`answer`), an AI review asking for changes (`ai_review`), the
+   * person's review doing so (`human_review`), other feedback, a retry, work submitted for review
+   * or publishing (`submitted`), or the person approving it (`approved`). Proposed; only the fake
+   * backend answers it.
+   */
+  readonly trigger?: JobTrigger;
+  /** When it started and ended, as ISO 8601. Proposed; only the fake backend answers them. */
+  readonly startedAt?: string;
+  readonly endedAt?: string | null;
+  /** The revision it looked at, for a review or a question; the one it made, for the agent's work. Proposed. */
+  readonly revision?: number | null;
+  readonly produced?: number | null;
+  /** The person's comment on approving, kept for the record; nothing acts on it. Proposed. */
+  readonly comment?: string | null;
+};
+
+export type Checks = 'running' | 'passed' | 'failed';
+
+/**
+ * A revision of the task's work: the head commit of its pull request in each repository, once CI
+ * passed in all of them, which is what a review round looks at. Proposed; only the fake backend
+ * answers it.
+ */
+export type Revision = {
+  readonly number: number;
+  readonly createdAt: string;
+  readonly repositories: readonly {
+    readonly name: string;
+    readonly number: number;
+    readonly url: string;
+    readonly sha: string;
+    readonly checks: Checks;
+    /** The same repository's head in the revision before, to compare with. */
+    readonly previousSha: string | null;
+  }[];
+};
+
+export type JobTrigger =
+  | 'question'
+  | 'start'
+  | 'answer'
+  | 'ai_review'
+  | 'human_review'
+  | 'feedback'
+  | 'retry'
+  | 'submitted'
+  | 'approved';
+
+/**
+ * A repository the task works on, as `owner/name` on GitHub, what the agent submitted there, to be
+ * published with its title and description, and its pull request, once published.
+ */
+export type Repository = {
+  readonly name: string;
+  /** Its pull request's number, opened as a draft at the agent's first push. Proposed. */
+  readonly number?: number | null;
+  /** Whether the pull request is still a draft, until the task is published. Proposed. */
+  readonly draft?: boolean;
+  /** The branch's head commit, and how CI went on it. Proposed. */
+  readonly headSha?: string | null;
+  readonly checks?: Checks | null;
+  readonly title?: string | null;
+  readonly description?: string | null;
+  readonly pullRequestUrl?: string | null;
+};
+
+export type Task = {
+  readonly id: string;
+  readonly title: string;
+  readonly description: string;
+  /** The branch the task's work is submitted to, in each of its repositories. */
+  readonly branch: string;
+  /** Whether an AI reviews its work before it's published: always, in gen2. */
+  readonly aiReview: boolean;
+  /** Whether the person reviews its work before it's published: always, in gen2. */
+  readonly humanReview: boolean;
+  readonly stage: Stage;
+  readonly repositories: readonly Repository[];
+  /** The tasks it depends on, whose published work it builds on. */
+  readonly dependsOn: readonly TaskLink[];
+  /** The tasks that depend on it. */
+  readonly dependents: readonly TaskLink[];
+  /** Its jobs, in order. */
+  readonly jobs: readonly Job[];
+  /** The revisions its agent made, in order. Proposed. */
+  readonly revisions?: readonly Revision[];
+};
+
+/**
+ * A draft task, as the person writes it: its title, named after its description's first line if
+ * it's left blank, what to do, the listed repositories it works on, and the reviews its work goes
+ * through before it's published.
+ */
+export type TaskForm = {
+  readonly title: string;
+  readonly description: string;
+  /** The repositories it works on, as `owner/name`, each listed. */
+  readonly repositories: readonly string[];
+  readonly aiReview: boolean;
+  readonly humanReview: boolean;
+};
+
+export const isRunning = (state: JobState | null | undefined) =>
+  state === 'queued' || state === 'running';
+
+// --- The wire: what gen2's service answers ---------------------------------------------------
+
+type WireCycleState = 'past' | 'stopped' | 'running' | 'done' | 'draft';
+
+type WireStage =
+  | 'draft'
+  | 'waiting'
+  | 'work'
+  | 'aiReview'
+  | 'humanReview'
+  | 'publication'
+  | 'published';
+
+type WireCycleSummary = {
+  readonly id: string;
+  readonly index: number;
+  readonly state: WireCycleState;
+  readonly progressSummary: {
+    readonly taskCount: number;
+    readonly inHumanReviewCount: number;
+    readonly publishedCount: number;
+  };
+};
+
+type WireTaskDump = {
+  readonly id: string;
+  readonly definition: {
+    readonly title: string;
+    readonly spec: string;
+    readonly branch: string;
+    readonly repositories: readonly string[];
+    readonly dependencies: readonly string[];
+  };
+  readonly stage: WireStage;
+  readonly executionDump: unknown;
+};
+
+type WireCycleDump = {
+  readonly id: string;
+  readonly index: number;
+  readonly state: WireCycleState;
+  readonly taskDumpById: Readonly<Record<string, WireTaskDump>>;
+};
+
+/** An error the service answered, with a stable [code] to switch on. */
+export class ApiError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** Reads the service's error, if its answer has one. */
+async function errorOf(method: string, response: Response): Promise<ApiError> {
+  try {
+    const body: unknown = await response.json();
+    if (typeof body === 'object' && body !== null && 'error' in body) {
+      const { code, message } = body.error as { code: string; message: string };
+      return new ApiError(code, message);
+    }
+  } catch {
+    // Not the service's JSON, e.g. the Gateway's own page
+  }
+  return new ApiError('unknown', `${method} answered ${response.status}.`);
+}
+
+/**
+ * Calls a method of the service's RPC API, at `/api/<method>`, by `POST`, with its request as a
  * JSON body.
  */
-async function call<Response>(
-  method: string,
-  request: unknown,
-  signal?: AbortSignal,
-): Promise<Response> {
+async function call<Response>(method: string, request: object = {}): Promise<Response> {
   const response = await fetch(`/api/${method}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(request),
-    ...(signal === undefined ? {} : { signal }),
   });
-
   if (!response.ok) {
-    throw new Error(`${method} answered ${response.status}`);
+    throw await errorOf(method, response);
   }
-
   return (await response.json()) as Response;
 }
 
-export interface SayHelloResponse {
-  readonly message: string;
+const cycleStateOf = (state: WireCycleState): CycleState =>
+  state === 'stopped' ? 'editing' : state;
+
+const stageOf: Record<WireStage, Stage> = {
+  draft: 'draft',
+  waiting: 'waiting',
+  work: 'work',
+  aiReview: 'ai_review',
+  humanReview: 'human_review',
+  publication: 'publish',
+  published: 'published',
+};
+
+const summaryOf = (summary: WireCycleSummary): CycleSummary => ({
+  id: summary.id,
+  number: summary.index,
+  state: cycleStateOf(summary.state),
+  tasks: summary.progressSummary.taskCount,
+  published: summary.progressSummary.publishedCount,
+});
+
+const cycleOf = (dump: WireCycleDump): Cycle => ({
+  id: dump.id,
+  number: dump.index,
+  state: cycleStateOf(dump.state),
+  tasks: Object.values(dump.taskDumpById).map((task) => ({
+    id: task.id,
+    title: task.definition.title,
+    stage: stageOf[task.stage],
+    state: null,
+    dependsOn: task.definition.dependencies,
+  })),
+});
+
+function taskOf(dump: WireCycleDump, id: string): Task {
+  const tasks = dump.taskDumpById;
+  const task = tasks[id];
+  if (task === undefined) {
+    throw new ApiError('no_such_task', 'There is no such task.');
+  }
+  const link = (other: WireTaskDump): TaskLink => ({
+    id: other.id,
+    title: other.definition.title,
+    stage: stageOf[other.stage],
+  });
+  return {
+    id: task.id,
+    title: task.definition.title,
+    description: task.definition.spec,
+    branch: task.definition.branch,
+    aiReview: true,
+    humanReview: true,
+    stage: stageOf[task.stage],
+    repositories: task.definition.repositories.map((name) => ({ name })),
+    dependsOn: task.definition.dependencies.flatMap((dependency) => {
+      const other = tasks[dependency];
+      return other === undefined ? [] : [link(other)];
+    }),
+    dependents: Object.values(tasks)
+      .filter((other) => other.definition.dependencies.includes(id))
+      .map(link),
+    jobs: [],
+    revisions: [],
+  };
 }
 
-export function sayHello(name: string, signal?: AbortSignal): Promise<SayHelloResponse> {
-  return call('sayHello', { name }, signal);
+/** Which cycle each task read so far is in, to read a task through its cycle's dump. */
+const cycleOfTask = new Map<string, string>();
+
+async function dumpCycle(id: string): Promise<WireCycleDump> {
+  const { cycleDump } = await call<{ cycleDump: WireCycleDump }>('dumpCycle', { id });
+  for (const taskId of Object.keys(cycleDump.taskDumpById)) {
+    cycleOfTask.set(taskId, cycleDump.id);
+  }
+  return cycleDump;
+}
+
+/** Refuses what later steps of gen2 bring, rather than calling methods the service lacks. */
+const notYet = (what: string) =>
+  Promise.reject(new ApiError('not_yet', `${what} comes in a later step of gen2.`));
+
+// --- The methods ----------------------------------------------------------------------------
+
+/** The person's cycles, in order; the service gives someone new a current one to plan in. */
+export const listCycles = async () =>
+  (await call<{ cycleSummaries: WireCycleSummary[] }>('summarizeCycles')).cycleSummaries.map(
+    summaryOf,
+  );
+
+export const getCycle = async (id: string) => cycleOf(await dumpCycle(id));
+
+/** Adds a draft cycle after the last, to plan what comes after the current one. */
+export const createCycle = async () => (await call<{ id: string }>('createCycle')).id;
+
+/** Deletes a draft cycle, with its tasks. */
+export const deleteCycle = (id: string) => call<object>('deleteCycle', { id }).then(() => {});
+
+/** Runs the current cycle, starting its tasks as their dependencies are published. */
+export const runCycle = (id: string) => call<object>('runCycle', { id }).then(() => {});
+
+/** Stops the running cycle: no new tasks start, and those that started carry on. */
+export const stopCycle = (id: string) => call<object>('stopCycle', { id }).then(() => {});
+
+/**
+ * Starts the next cycle, once the current one isn't running: the current one becomes past, and the
+ * first draft current, or a new one.
+ */
+export const nextCycle = async () => (await call<{ id: string }>('startNextCycle')).id;
+
+/** Adds a draft task to a cycle whose graph can change. */
+export const addTask = async (cycle: string, form: TaskForm) =>
+  (
+    await call<{ id: string }>('createTask', {
+      cycleId: cycle,
+      title: form.title,
+      spec: form.description,
+      repositories: form.repositories,
+    })
+  ).id;
+
+export const editTask = (id: string, form: TaskForm) =>
+  call<object>('updateTask', {
+    id,
+    title: form.title,
+    spec: form.description,
+    repositories: form.repositories,
+  }).then(() => {});
+
+/** Sets the tasks a draft task depends on, whose published work it builds on. */
+export const setDependencies = (id: string, dependsOn: readonly string[]) =>
+  call<object>('setTaskDependencies', { id, dependsOn }).then(() => {});
+
+export const deleteTask = (id: string) => call<object>('deleteTask', { id }).then(() => {});
+
+/** A task, read through its cycle's dump: the board and the panel come from the same snapshot. */
+export async function getTask(id: string): Promise<Task> {
+  const cycle = cycleOfTask.get(id);
+  if (cycle === undefined) {
+    throw new ApiError('no_such_task', 'There is no such task.');
+  }
+  return taskOf(await dumpCycle(cycle), id);
+}
+
+/** Asks a question, or requests changes, during the person's review. */
+export const sendFeedback = (_id: string, _content: string, _kind?: 'changes' | 'question') =>
+  notYet('Reviewing');
+
+export const retry = (_id: string) => notYet('Retrying');
+
+export const approve = (_id: string, _comment?: string) => notYet('Approving');
+
+export const cancel = (_id: string) => notYet('Stopping a task');
+
+/** A repository Codefarm's tasks may work on, as `owner/name` on GitHub. */
+export type ListedRepository = {
+  readonly name: string;
+  /** Whether an unpublished task works on it, so it can't be removed now. */
+  readonly inUse?: boolean;
+};
+
+/** How many repositories one task may work on: the service's limit, shown up front. */
+export const maxTaskRepositories = 5;
+
+/** The repositories tasks may work on, by name. */
+export const getRepositories = async () =>
+  (await call<{ repositoryDumps: ListedRepository[] }>('dumpRepositories')).repositoryDumps;
+
+/** Lists a repository, as `owner/name`, for tasks to work on. */
+export const addRepository = (name: string) =>
+  call<object>('addRepository', { name }).then(() => {});
+
+/** Takes a repository off the list, unless a task that wasn't published works on it. */
+export const removeRepository = (name: string) =>
+  call<object>('removeRepository', { name }).then(() => {});
+
+/**
+ * Calls [onChange] whenever the cycle may have changed, and once on connecting, until [signal]
+ * aborts: server-sent events over `POST`, read with fetch streaming, which has none of
+ * `EventSource`'s reconnection, so it reconnects by itself after a pause.
+ */
+export async function observeCycle(id: string, onChange: () => void, signal: AbortSignal) {
+  // Read afresh each time, as fetch can abort it while this waits
+  const aborted = () => signal.aborted;
+  while (!aborted()) {
+    try {
+      const response = await fetch('/api/observeCycle', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id }),
+        signal,
+      });
+      if (!response.ok || response.body === null) {
+        throw await errorOf('observeCycle', response);
+      }
+      const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+      let buffer = '';
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) {
+          break;
+        }
+        buffer += value;
+        let end: number;
+        while ((end = buffer.indexOf('\n\n')) !== -1) {
+          const event = buffer.slice(0, end);
+          buffer = buffer.slice(end + 2);
+          if (event.split('\n').includes('event: changed')) {
+            onChange();
+          }
+        }
+      }
+    } catch {
+      // Lost, or refused; read again after the pause, as a signal is only a hint
+    }
+    if (!aborted()) {
+      onChange();
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+    }
+  }
 }
