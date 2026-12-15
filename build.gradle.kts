@@ -3,6 +3,7 @@ import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 
 plugins {
   alias(libs.plugins.kotlin.jvm) apply false
+  alias(libs.plugins.kotlin.serialization) apply false
   alias(libs.plugins.ktfmt) apply false
   alias(libs.plugins.detekt) apply false
   // Loaded here once for every project that applies them. The Micronaut plugin brings GraalVM's

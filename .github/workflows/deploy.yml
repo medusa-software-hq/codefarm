@@ -59,9 +59,9 @@ jobs:
       - name: Build and push the image
         id: push
         run: |
-          ./gradlew :backend:service:gke:jib \
+          ./gradlew :backend:main-all:jib \
             -Djib.to.image="$IMAGES/service:$GITHUB_SHA" -Djib.to.credHelper=gcloud
-          digest=$(cat backend/service/gke/build/jib-image.digest)
+          digest=$(cat backend/main-all/build/jib-image.digest)
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           echo "Pushed \`service@$digest\`" | tee -a "$GITHUB_STEP_SUMMARY"
 

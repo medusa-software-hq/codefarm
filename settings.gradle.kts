@@ -6,10 +6,16 @@ plugins {
 rootProject.name = "codefarm"
 
 include(
-    // What the deployables share: their logging, and their settings from the environment
+    // Logging and settings from the environment, shared by every entry point
     ":backend:common",
-    // The service answers the API; `app` is what it does, `gke` how it's started in the cluster,
-    // as an image of its own
-    ":backend:service:app",
-    ":backend:service:gke",
+    // Vocabulary every module may use: IDs, states, verdicts, job descriptions, run items
+    ":backend:core",
+    // The database, its migrations and the stores; the only module that knows jOOQ
+    ":backend:storage",
+    // Hints that something changed: the change herald and lookout, and the job bell
+    ":backend:channel",
+    // HTTP: authentication, requests and responses, outcomes mapped to status codes
+    ":backend:api",
+    // The API and the worker in one process, as one image
+    ":backend:main-all",
 )
