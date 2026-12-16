@@ -14,6 +14,8 @@ include(
     ":backend:storage",
     // Hints that something changed: the change herald and lookout, and the job bell
     ":backend:channel",
+    // Transactions, rules, typed outcomes, and dumps assembled from stored records
+    ":backend:service",
     // HTTP: authentication, requests and responses, outcomes mapped to status codes
     ":backend:api",
     // The API and the worker in one process, as one image

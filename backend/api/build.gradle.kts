@@ -1,27 +1,20 @@
 plugins {
   alias(libs.plugins.kotlin.jvm)
-  alias(libs.plugins.ksp)
-  alias(libs.plugins.micronaut.library)
+  alias(libs.plugins.kotlin.serialization)
 }
 
-// The service: the API's controllers, and the starter that brings it up
+// HTTP: who calls, requests and responses, and the services' outcomes mapped to status codes
 dependencies {
-  api(project(":backend:common"))
+  api(project(":backend:service"))
+  implementation(project(":backend:common"))
+  implementation(libs.ktor.server.core)
+  implementation(libs.ktor.server.netty)
+  implementation(libs.ktor.server.content.negotiation)
+  implementation(libs.ktor.serialization.kotlinx.json)
+  implementation(libs.kotlinx.coroutines.slf4j)
 
-  implementation("io.micronaut:micronaut-context-propagation")
-  implementation("io.micronaut:micronaut-http-server-netty")
-  implementation("io.micronaut.kotlin:micronaut-kotlin-runtime")
-  implementation("io.micronaut.serde:micronaut-serde-jackson")
-
-  testImplementation("io.micronaut:micronaut-http-client")
   testImplementation(libs.kotlin.test)
-}
-
-micronaut {
-  runtime("netty")
-  testRuntime("junit5")
-  processing {
-    incremental(true)
-    annotations("software.medusa.codefarm.*")
-  }
+  testImplementation(libs.ktor.server.test.host)
+  testImplementation(libs.ktor.client.content.negotiation)
+  testImplementation(testFixtures(project(":backend:storage")))
 }

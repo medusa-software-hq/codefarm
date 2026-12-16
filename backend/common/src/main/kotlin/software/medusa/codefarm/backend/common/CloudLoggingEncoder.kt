@@ -4,21 +4,21 @@ import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.classic.spi.ThrowableProxyUtil
 import ch.qos.logback.core.encoder.EncoderBase
-import com.fasterxml.jackson.annotation.JsonProperty
-import io.micronaut.serde.ObjectMapper
-import io.micronaut.serde.annotation.Serdeable
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 
 /** A log entry as Cloud Logging reads it from a line of JSON. */
-@Serdeable
+@Serializable
 data class CloudLoggingEntry(
     val time: String,
     val severity: String,
     val message: String,
     val logger: String,
     // Where Error Reporting looks for it
-    @param:JsonProperty("stack_trace") val stackTrace: String?,
-    @param:JsonProperty("logging.googleapis.com/trace") val trace: String?,
-    @param:JsonProperty("logging.googleapis.com/labels") val labels: Map<String, String>?,
+    @SerialName("stack_trace") val stackTrace: String?,
+    @SerialName("logging.googleapis.com/trace") val trace: String?,
+    @SerialName("logging.googleapis.com/labels") val labels: Map<String, String>?,
 )
 
 /**
@@ -29,15 +29,14 @@ class CloudLoggingEncoder : EncoderBase<ILoggingEvent>() {
   /** The project of the traces, which Cloud Logging names them by; none, no traces. */
   var projectId: String = ""
 
-  // Logback creates the encoder before Micronaut starts, so it has a mapper of its own
-  private val objectMapper by lazy { ObjectMapper.getDefault() }
+  private val json = Json { explicitNulls = false }
 
   override fun headerBytes(): ByteArray? = null
 
   override fun footerBytes(): ByteArray? = null
 
   override fun encode(event: ILoggingEvent): ByteArray =
-      objectMapper.writeValueAsBytes(entry(event)) + '\n'.code.toByte()
+      (json.encodeToString(entry(event)) + '\n').encodeToByteArray()
 
   private fun entry(event: ILoggingEvent): CloudLoggingEntry {
     val context = event.mdcPropertyMap

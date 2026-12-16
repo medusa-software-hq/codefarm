@@ -24,13 +24,15 @@ spec:
           port: 80
 ---
 # With no client of its own, IAP uses a Google-managed one, which lets in only the organization's
-# members
+# members. Streams (observeCycle, watchTaskRun) stay open, so the load balancer waits up to an hour
+# for a response to end, rather than its default 30 seconds; clients reconnect after that
 apiVersion: networking.gke.io/v1
 kind: GCPBackendPolicy
 metadata:
   name: service-iap
 spec:
   default:
+    timeoutSec: 3600
     iap:
       enabled: true
   targetRef:

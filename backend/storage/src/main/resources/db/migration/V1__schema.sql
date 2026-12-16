@@ -43,11 +43,13 @@ CREATE TABLE task_dependencies (
 
 CREATE INDEX task_dependencies_depends_on ON task_dependencies (depends_on_id);
 
--- The global list of GitHub repositories Codefarm's token reaches, as owner/name
+-- The global list of GitHub repositories Codefarm's token reaches, as owner/name. A repository
+-- taken off the list stays, as tasks that worked on it name it, and comes back if it's listed again
 CREATE TABLE repositories (
     id         uuid PRIMARY KEY,
     name       text        NOT NULL,
-    created_at timestamptz NOT NULL DEFAULT now()
+    created_at timestamptz NOT NULL DEFAULT now(),
+    removed_at timestamptz
 );
 
 CREATE UNIQUE INDEX repositories_name ON repositories (lower(name));
