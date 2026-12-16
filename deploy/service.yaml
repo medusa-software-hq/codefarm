@@ -9,6 +9,17 @@ metadata:
     iam.gke.io/gcp-service-account: service@codefarm-gen2-p-1812c2.iam.gserviceaccount.com
 automountServiceAccountToken: false
 ---
+# Where the database is, and as whom to connect: plain configuration. Only the role's password is
+# secret, the database-password secret that codefarm-gen2-infra declares
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: database
+data:
+  CODEFARM_DATABASE_HOST: NEON-ENDPOINT-HOST
+  CODEFARM_DATABASE_NAME: codefarm
+  CODEFARM_DATABASE_USER: codefarm
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -42,6 +53,9 @@ spec:
               value: codefarm-gen2-p-1812c2
             - name: CODEFARM_SECRETS_PROJECT
               value: codefarm-gen2-p-1812c2
+          envFrom:
+            - configMapRef:
+                name: database
           resources:
             requests:
               cpu: 25m
@@ -65,9 +79,12 @@ spec:
             # Which its logs name their traces by
             - name: GOOGLE_CLOUD_PROJECT
               value: codefarm-gen2-p-1812c2
-            # Where it reads its secrets, like the database's URL
+            # Where it reads its secrets, like the database's password
             - name: CODEFARM_SECRETS_PROJECT
               value: codefarm-gen2-p-1812c2
+          envFrom:
+            - configMapRef:
+                name: database
           resources:
             requests:
               cpu: 25m

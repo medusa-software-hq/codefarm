@@ -28,22 +28,26 @@ fun runAll(dataSource: DataSource, callers: CallerSource) {
   }
 }
 
-/** In the cluster: the database's URL comes from Secret Manager, and IAP names callers. */
+/**
+ * In the cluster: the database's password comes from Secret Manager, the rest of its settings from
+ * the environment, and IAP names callers.
+ */
 fun main() {
-  val url = checkNotNull(databaseUrl()) { "No database URL" }
-  runAll(connect(url), iapCallerSource)
+  runAll(connect(clusterDatabaseConnection()), iapCallerSource)
 }
 
 /** Migrates the database, as a step of its own before a new version starts. */
 object Migrate {
   @JvmStatic
   fun main(args: Array<String>) {
-    val url = checkNotNull(databaseUrl()) { "No database URL" }
-    connect(url).use { Database.migrate(it) }
+    connect(clusterDatabaseConnection()).use { Database.migrate(it) }
     logger.info("Migrated the database")
   }
 }
 
 /** A pool of connections to the database at [url]. */
-fun connect(url: String) =
-    databaseConnectionOf(url).let { Database.connect(it.jdbcUrl, it.user, it.password) }
+fun connect(url: String) = connect(databaseConnectionOf(url))
+
+/** A pool of connections to the database [connection] names. */
+fun connect(connection: DatabaseConnection) =
+    Database.connect(connection.jdbcUrl, connection.user, connection.password)

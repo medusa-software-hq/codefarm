@@ -28,12 +28,22 @@ fun databaseConnectionOf(url: String): DatabaseConnection {
   )
 }
 
+/** A developer's database, as `CODEFARM_DATABASE_URL` names it; null if it's not set. */
+fun databaseUrl(): String? = System.getenv("CODEFARM_DATABASE_URL")?.takeIf { it.isNotBlank() }
+
+private fun requiredEnv(name: String): String =
+    checkNotNull(System.getenv(name)?.takeIf { it.isNotBlank() }) { "$name isn't set" }
+
 /**
- * The database's URL: `CODEFARM_DATABASE_URL` locally, or the `database-url` secret of the project
- * that `CODEFARM_SECRETS_PROJECT` names, in the cluster; null if neither is set.
+ * The database in the cluster: its host, database and role are plain configuration, from
+ * `CODEFARM_DATABASE_HOST`, `CODEFARM_DATABASE_NAME` and `CODEFARM_DATABASE_USER`; only the role's
+ * password is secret, the `database-password` secret of the project `CODEFARM_SECRETS_PROJECT`
+ * names.
  */
-fun databaseUrl(): String? =
-    System.getenv("CODEFARM_DATABASE_URL")?.takeIf { it.isNotBlank() }
-        ?: System.getenv("CODEFARM_SECRETS_PROJECT")
-            ?.takeIf { it.isNotBlank() }
-            ?.let { GoogleSecrets(it).read("database-url") }
+fun clusterDatabaseConnection(): DatabaseConnection =
+    DatabaseConnection(
+        "jdbc:postgresql://${requiredEnv("CODEFARM_DATABASE_HOST")}/" +
+            "${requiredEnv("CODEFARM_DATABASE_NAME")}?sslmode=require",
+        requiredEnv("CODEFARM_DATABASE_USER"),
+        GoogleSecrets(requiredEnv("CODEFARM_SECRETS_PROJECT")).read("database-password"),
+    )
