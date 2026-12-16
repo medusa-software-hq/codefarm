@@ -18,6 +18,8 @@ include(
     ":backend:service",
     // HTTP: authentication, requests and responses, outcomes mapped to status codes
     ":backend:api",
+    // Background work: the dispatcher that claims jobs, and the handlers that do them
+    ":backend:worker",
     // The API and the worker in one process, as one image
     ":backend:main-all",
 )

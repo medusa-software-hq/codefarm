@@ -233,7 +233,75 @@ type WireTaskDump = {
     readonly dependencies: readonly string[];
   };
   readonly stage: WireStage;
-  readonly executionDump: unknown;
+  /** Null while the task is pending. Reviews and publication come with later steps of gen2. */
+  readonly executionDump: WireExecutionDump | null;
+};
+
+type WireAttemptState =
+  | { readonly type: 'inProgress'; readonly stuck: boolean }
+  | {
+      readonly type: 'finished';
+      readonly revision: WireRevision;
+    };
+
+type WireAttemptDump = {
+  readonly id: string;
+  readonly runId: string;
+  readonly startedAt: string;
+  readonly state: WireAttemptState;
+};
+
+type WireRevision = {
+  readonly number: number;
+  readonly submittedAt: string;
+  readonly summary: string;
+};
+
+type WireAiReviewRound = {
+  readonly reviewedRevision: WireRevision;
+  readonly runId: string;
+  readonly state:
+    | { readonly type: 'running'; readonly stuck: boolean }
+    | { readonly type: 'approved' }
+    | {
+        readonly type: 'changesRequested';
+        readonly changeRequestMessage: string;
+        readonly followUpAttemptDump: WireAttemptDump;
+      };
+};
+
+type WireInquiry = {
+  readonly questionMessage: string;
+  readonly runId: string;
+  readonly state:
+    | { readonly type: 'running'; readonly stuck: boolean }
+    | { readonly type: 'answered'; readonly answerMessage: string };
+};
+
+type WireHumanReviewRound = {
+  readonly reviewedRevision: WireRevision;
+  readonly inquiryDumps: readonly WireInquiry[];
+  readonly state:
+    | { readonly type: 'inReview' }
+    | { readonly type: 'approved' }
+    | {
+        readonly type: 'changesRequested';
+        readonly changeRequestMessage: string;
+        readonly followUpAttemptDump: WireAttemptDump;
+      };
+};
+
+type WirePublication = {
+  readonly state:
+    | { readonly type: 'inProgress'; readonly stuck: boolean }
+    | { readonly type: 'finished'; readonly finishedAt: string };
+};
+
+type WireExecutionDump = {
+  readonly initialAttemptDump: WireAttemptDump;
+  readonly aiReviewDump: { readonly roundDumps: readonly WireAiReviewRound[] } | null;
+  readonly humanReviewDump: { readonly roundDumps: readonly WireHumanReviewRound[] } | null;
+  readonly publicationDump: WirePublication | null;
 };
 
 type WireCycleDump = {
@@ -304,6 +372,224 @@ const summaryOf = (summary: WireCycleSummary): CycleSummary => ({
   published: summary.progressSummary.publishedCount,
 });
 
+type WireRunItem =
+  | { readonly type: 'message'; readonly text: string }
+  | { readonly type: 'reasoning'; readonly text: string }
+  | {
+      readonly type: 'toolCall';
+      readonly id: string;
+      readonly tool: string;
+      readonly arguments: Readonly<Record<string, unknown>>;
+    }
+  | { readonly type: 'toolOutput'; readonly callId: string; readonly output: unknown };
+
+/** A run's items as the prototype's messages: text and calls of one turn become one message. */
+function messagesOf(items: readonly WireRunItem[]): Message[] {
+  const messages: Message[] = [];
+  for (const item of items) {
+    const last = messages.at(-1);
+    switch (item.type) {
+      case 'reasoning':
+        break;
+      case 'message':
+        if (item.text !== '') {
+          messages.push({ role: 'assistant', content: item.text });
+        }
+        break;
+      case 'toolCall': {
+        const call = {
+          id: item.id,
+          function: { name: item.tool, arguments: JSON.stringify(item.arguments) },
+        };
+        if (last?.role === 'assistant') {
+          messages[messages.length - 1] = {
+            ...last,
+            tool_calls: [...(last.tool_calls ?? []), call],
+          };
+        } else {
+          messages.push({ role: 'assistant', tool_calls: [call] });
+        }
+        break;
+      }
+      case 'toolOutput':
+        messages.push({
+          role: 'tool',
+          tool_call_id: item.callId,
+          content: typeof item.output === 'string' ? item.output : JSON.stringify(item.output),
+        });
+        break;
+    }
+  }
+  return messages;
+}
+
+/** The items of a task's run, in order. */
+const listRunItems = async (runId: string) =>
+  (
+    await call<{ items: { readonly item: WireRunItem }[] }>('listRunItems', { id: runId })
+  ).items.map((it) => it.item);
+
+/** An attempt as the prototype's job: a stuck one shows as failed, as it waits for an operator. */
+const attemptJobOf = (attempt: WireAttemptDump, messages: readonly Message[] = []): Job =>
+  attempt.state.type === 'inProgress'
+    ? {
+        kind: 'work',
+        state: attempt.state.stuck ? 'failed' : 'running',
+        error: attempt.state.stuck ? 'The work stopped being retried.' : null,
+        messages,
+        trigger: 'start',
+        startedAt: attempt.startedAt,
+      }
+    : {
+        kind: 'work',
+        state: 'done',
+        messages: [...messages, { role: 'assistant', content: attempt.state.revision.summary }],
+        trigger: 'start',
+        startedAt: attempt.startedAt,
+        endedAt: attempt.state.revision.submittedAt,
+        produced: attempt.state.revision.number,
+      };
+
+/** An AI review round as the prototype's review job. */
+const roundJobOf = (round: WireAiReviewRound, messages: readonly Message[] = []): Job => ({
+  kind: 'review',
+  state: round.state.type !== 'running' ? 'done' : round.state.stuck ? 'failed' : 'running',
+  error:
+    round.state.type === 'running' && round.state.stuck
+      ? 'The review stopped being retried.'
+      : null,
+  approved: round.state.type === 'running' ? null : round.state.type === 'approved',
+  comment: round.state.type === 'changesRequested' ? round.state.changeRequestMessage : null,
+  messages,
+  trigger: 'submitted',
+  revision: round.reviewedRevision.number,
+});
+
+/** A question the person asked during their review, as the prototype's job: the question first. */
+const inquiryJobOf = (
+  inquiry: WireInquiry,
+  revision: number,
+  messages: readonly Message[],
+): Job => ({
+  kind: 'work',
+  state: inquiry.state.type === 'answered' ? 'done' : inquiry.state.stuck ? 'failed' : 'running',
+  error:
+    inquiry.state.type === 'running' && inquiry.state.stuck
+      ? 'The answer stopped being retried.'
+      : null,
+  messages: [
+    { role: 'user', content: inquiry.questionMessage },
+    ...messages,
+    ...(inquiry.state.type === 'answered'
+      ? [{ role: 'assistant' as const, content: inquiry.state.answerMessage }]
+      : []),
+  ],
+  trigger: 'question',
+  revision,
+});
+
+/** Publishing the approved work, as the prototype's job. */
+const publishJobOf = (publication: WirePublication): Job => ({
+  kind: 'publish',
+  state:
+    publication.state.type === 'finished' ? 'done' : publication.state.stuck ? 'failed' : 'running',
+  error:
+    publication.state.type === 'inProgress' && publication.state.stuck
+      ? 'Publishing stopped being retried.'
+      : null,
+  messages: [],
+  trigger: 'approved',
+  endedAt: publication.state.type === 'finished' ? publication.state.finishedAt : null,
+});
+
+/**
+ * A task's work in order: its attempts, the AI's rounds between them, then the person's rounds with
+ * their questions and the attempts they asked for, and publication; each with its run, if any.
+ */
+type Step =
+  | {
+      readonly kind: 'attempt';
+      readonly dump: WireAttemptDump;
+      readonly trigger: JobTrigger;
+      /** The person's request that started it, shown first. */
+      readonly request?: string;
+    }
+  | { readonly kind: 'round'; readonly dump: WireAiReviewRound }
+  | { readonly kind: 'inquiry'; readonly dump: WireInquiry; readonly revision: number }
+  | { readonly kind: 'publish'; readonly dump: WirePublication };
+
+/** The run a step's log comes from; publication has none. */
+const runOf = (step: Step): string | null => {
+  switch (step.kind) {
+    case 'publish':
+      return null;
+    case 'attempt':
+    case 'round':
+    case 'inquiry':
+      return step.dump.runId;
+  }
+};
+
+function stepsOf(task: WireTaskDump): Step[] {
+  const execution = task.executionDump;
+  if (execution === null) {
+    return [];
+  }
+  const steps: Step[] = [{ kind: 'attempt', dump: execution.initialAttemptDump, trigger: 'start' }];
+  for (const round of execution.aiReviewDump?.roundDumps ?? []) {
+    steps.push({ kind: 'round', dump: round });
+    if (round.state.type === 'changesRequested') {
+      steps.push({ kind: 'attempt', dump: round.state.followUpAttemptDump, trigger: 'ai_review' });
+    }
+  }
+  for (const round of execution.humanReviewDump?.roundDumps ?? []) {
+    for (const inquiry of round.inquiryDumps) {
+      steps.push({ kind: 'inquiry', dump: inquiry, revision: round.reviewedRevision.number });
+    }
+    if (round.state.type === 'changesRequested') {
+      steps.push({
+        kind: 'attempt',
+        dump: round.state.followUpAttemptDump,
+        trigger: 'human_review',
+        request: round.state.changeRequestMessage,
+      });
+    }
+  }
+  if (execution.publicationDump !== null) {
+    steps.push({ kind: 'publish', dump: execution.publicationDump });
+  }
+  return steps;
+}
+
+function jobOf(step: Step, messages: readonly Message[] = []): Job {
+  switch (step.kind) {
+    case 'attempt': {
+      const request: Message[] =
+        step.request === undefined ? [] : [{ role: 'user', content: step.request }];
+      return { ...attemptJobOf(step.dump, [...request, ...messages]), trigger: step.trigger };
+    }
+    case 'round':
+      return roundJobOf(step.dump, messages);
+    case 'inquiry':
+      return inquiryJobOf(step.dump, step.revision, messages);
+    case 'publish':
+      return publishJobOf(step.dump);
+  }
+}
+
+/** The attempt the person reviews: the task's last, submitted. */
+function reviewedAttemptOf(task: WireTaskDump): string {
+  const attempt = stepsOf(task)
+    .flatMap((step) => (step.kind === 'attempt' ? [step.dump] : []))
+    .at(-1);
+  if (task.stage !== 'humanReview' || attempt === undefined) {
+    throw new ApiError('not_in_human_review', "The task isn't waiting for your review.");
+  }
+  return attempt.id;
+}
+
+const jobsOf = (task: WireTaskDump): Job[] => stepsOf(task).map((step) => jobOf(step));
+
 const cycleOf = (dump: WireCycleDump): Cycle => ({
   id: dump.id,
   number: dump.index,
@@ -312,7 +598,7 @@ const cycleOf = (dump: WireCycleDump): Cycle => ({
     id: task.id,
     title: task.definition.title,
     stage: stageOf[task.stage],
-    state: null,
+    state: jobsOf(task).at(-1)?.state ?? null,
     dependsOn: task.definition.dependencies,
   })),
 });
@@ -344,7 +630,7 @@ function taskOf(dump: WireCycleDump, id: string): Task {
     dependents: Object.values(tasks)
       .filter((other) => other.definition.dependencies.includes(id))
       .map(link),
-    jobs: [],
+    jobs: jobsOf(task),
     revisions: [],
   };
 }
@@ -423,16 +709,51 @@ export async function getTask(id: string): Promise<Task> {
   if (cycle === undefined) {
     throw new ApiError('no_such_task', 'There is no such task.');
   }
-  return taskOf(await dumpCycle(cycle), id);
+  const dump = await dumpCycle(cycle);
+  const task = taskOf(dump, id);
+  const wire = dump.taskDumpById[id];
+  if (wire === undefined) {
+    return task;
+  }
+  const jobs = await Promise.all(
+    stepsOf(wire).map(async (step) => {
+      const run = runOf(step);
+      return jobOf(step, run === null ? [] : messagesOf(await listRunItems(run)));
+    }),
+  );
+  return { ...task, jobs };
 }
 
-/** Asks a question, or requests changes, during the person's review. */
-export const sendFeedback = (_id: string, _content: string, _kind?: 'changes' | 'question') =>
-  notYet('Reviewing');
+/** The attempt the person reviews in the task, read afresh. */
+async function reviewedAttempt(task: string): Promise<string> {
+  const cycle = cycleOfTask.get(task);
+  const wire = cycle === undefined ? undefined : (await dumpCycle(cycle)).taskDumpById[task];
+  if (wire === undefined) {
+    throw new ApiError('no_such_task', 'There is no such task.');
+  }
+  return reviewedAttemptOf(wire);
+}
+
+/** Asks the agent a question, or requests changes, during the person's review of a task. */
+export async function sendFeedback(id: string, content: string, kind?: 'changes' | 'question') {
+  const attemptId = await reviewedAttempt(id);
+  if (kind === 'question') {
+    await call<object>('askInquiry', { attemptId, question: content });
+  } else {
+    await call<object>('submitHumanReview', {
+      attemptId,
+      verdict: { type: 'changesRequested', feedback: content },
+    });
+  }
+}
 
 export const retry = (_id: string) => notYet('Retrying');
 
-export const approve = (_id: string, _comment?: string) => notYet('Approving');
+/** Approves the task's work, which publishes it; the comment isn't kept. */
+export async function approve(id: string, _comment?: string) {
+  const attemptId = await reviewedAttempt(id);
+  await call<object>('submitHumanReview', { attemptId, verdict: { type: 'approved' } });
+}
 
 export const cancel = (_id: string) => notYet('Stopping a task');
 
@@ -457,6 +778,30 @@ export const addRepository = (name: string) =>
 /** Takes a repository off the list, unless a task that wasn't published works on it. */
 export const removeRepository = (name: string) =>
   call<object>('removeRepository', { name }).then(() => {});
+
+/** An API key, which a program calls the API with, acting as the person who made it. */
+export type ApiKey = {
+  readonly id: string;
+  readonly name: string;
+  /** The key's first characters, to recognize it by: the key itself isn't kept. */
+  readonly prefix: string;
+  readonly createdAt: string;
+  /** When it was last used, to the minute, if it was. */
+  readonly lastUsedAt: string | null;
+};
+
+/** The person's API keys, oldest first. */
+export const getApiKeys = async () =>
+  (await call<{ apiKeyDumps: ApiKey[] }>('dumpApiKeys')).apiKeyDumps;
+
+/**
+ * Makes an API key, answering with the key itself, which is shown this once. A program sends it as
+ * `Authorization: Bearer <key>`.
+ */
+export const createApiKey = async (name: string) =>
+  (await call<{ key: string }>('createApiKey', { name })).key;
+
+export const revokeApiKey = (id: string) => call<object>('revokeApiKey', { id }).then(() => {});
 
 /**
  * Calls [onChange] whenever the cycle may have changed, and once on connecting, until [signal]

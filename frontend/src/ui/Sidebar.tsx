@@ -117,6 +117,12 @@ export function Sidebar({
         >
           <span className="v2-nav-label">Repositories</span>
         </button>
+        <button
+          className={`v2-nav-item${route.page === 'api-keys' ? ' active' : ''}`}
+          onClick={() => onNavigate({ page: 'api-keys' })}
+        >
+          <span className="v2-nav-label">API keys</span>
+        </button>
       </div>
       <div className="v2-keys">
         <kbd>i</kbd> inbox · <kbd>.</kbd> current · <kbd>c</kbd> new task · <kbd>1</kbd>

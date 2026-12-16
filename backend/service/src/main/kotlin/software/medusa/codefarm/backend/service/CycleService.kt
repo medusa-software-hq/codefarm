@@ -9,6 +9,10 @@ import software.medusa.codefarm.backend.core.PersonId
 import software.medusa.codefarm.backend.storage.AttemptStore
 import software.medusa.codefarm.backend.storage.CycleStore
 import software.medusa.codefarm.backend.storage.Database
+import software.medusa.codefarm.backend.storage.InquiryStore
+import software.medusa.codefarm.backend.storage.JobStore
+import software.medusa.codefarm.backend.storage.ReadTransaction
+import software.medusa.codefarm.backend.storage.ReviewStore
 import software.medusa.codefarm.backend.storage.TaskStore
 
 sealed interface DumpCycleOutcome {
@@ -40,19 +44,41 @@ sealed interface StartNextCycleOutcome {
   data object CurrentRunning : StartNextCycleOutcome
 }
 
+sealed interface RunCycleOutcome {
+  data object Started : RunCycleOutcome
+
+  data object NoSuchCycle : RunCycleOutcome
+
+  /** Only the current cycle, while it's stopped, can be run. */
+  data class NotStopped(val state: CycleState) : RunCycleOutcome
+}
+
+sealed interface StopCycleOutcome {
+  data object Stopped : StopCycleOutcome
+
+  data object NoSuchCycle : StopCycleOutcome
+
+  data class NotRunning(val state: CycleState) : StopCycleOutcome
+}
+
 /** A person's cycles: their summaries and dumps, and the sequence they form. */
-class CycleService(
+class CycleService
+internal constructor(
     private val db: Database,
     private val cycles: CycleStore,
     private val tasks: TaskStore,
     private val attempts: AttemptStore,
+    private val reviews: ReviewStore,
+    private val inquiries: InquiryStore,
+    private val jobs: JobStore,
+    private val chain: TaskChain,
     private val herald: ChangeHerald,
     private val lookout: ChangeLookout,
 ) {
   /** The person's cycles, in order, with a few counts. */
   fun summarizeCycles(caller: PersonId): List<CycleSummary> = db.readSnapshot { tx ->
     cycles.listCycles(tx, caller).map { cycle ->
-      summarizeCycle(cycle, tasks.listTasks(tx, cycle.id), attempts.listAttempts(tx, cycle.id))
+      summarizeCycle(cycle, readRecords(tx, cycle.id, withStuckJobs = false))
     }
   }
 
@@ -62,17 +88,58 @@ class CycleService(
     if (cycle == null || cycle.owner != caller) {
       DumpCycleOutcome.NoSuchCycle
     } else {
-      DumpCycleOutcome.Dumped(
-          assembleCycleDump(cycle, tasks.listTasks(tx, id), attempts.listAttempts(tx, id))
-      )
+      DumpCycleOutcome.Dumped(assembleCycleDump(cycle, readRecords(tx, id, withStuckJobs = true)))
     }
   }
+
+  private fun readRecords(tx: ReadTransaction, id: CycleId, withStuckJobs: Boolean) =
+      CycleRecords(
+          tasks = tasks.listTasks(tx, id),
+          attempts = attempts.listAttempts(tx, id),
+          aiReviewRounds = reviews.listAiReviewRounds(tx, id),
+          humanReviews = reviews.listHumanReviews(tx, id),
+          inquiries = inquiries.listInquiries(tx, id),
+          stuckJobs =
+              if (withStuckJobs) jobs.listStuckJobs(tx).map { it.job }.toSet() else emptySet(),
+      )
 
   /** Signals whenever the cycle may have changed; checked before the stream starts. */
   fun observeCycle(caller: PersonId, id: CycleId): ObserveCycleOutcome {
     val cycle = db.readSnapshot { tx -> cycles.getCycle(tx, id) }
     if (cycle == null || cycle.owner != caller) return ObserveCycleOutcome.NoSuchCycle
     return ObserveCycleOutcome.Observing(lookout.watchCycle(id))
+  }
+
+  /** Runs the current cycle: its graph freezes, and every task that is ready starts. */
+  fun runCycle(caller: PersonId, id: CycleId): RunCycleOutcome = db.transaction { tx ->
+    val cycle = cycles.lockCycle(tx, id)
+    when {
+      cycle == null || cycle.owner != caller -> RunCycleOutcome.NoSuchCycle
+      cycle.state != CycleState.Stopped -> RunCycleOutcome.NotStopped(cycle.state)
+      else -> {
+        cycles.setState(tx, id, CycleState.Running)
+        chain.startReadyTasks(tx, id)
+        tx.afterCommit { herald.announceCycleChange(id) }
+        RunCycleOutcome.Started
+      }
+    }
+  }
+
+  /**
+   * Stops the current cycle, so no new task starts and its graph can be edited again. Tasks that
+   * started carry on.
+   */
+  fun stopCycle(caller: PersonId, id: CycleId): StopCycleOutcome = db.transaction { tx ->
+    val cycle = cycles.lockCycle(tx, id)
+    when {
+      cycle == null || cycle.owner != caller -> StopCycleOutcome.NoSuchCycle
+      cycle.state != CycleState.Running -> StopCycleOutcome.NotRunning(cycle.state)
+      else -> {
+        cycles.setState(tx, id, CycleState.Stopped)
+        tx.afterCommit { herald.announceCycleChange(id) }
+        StopCycleOutcome.Stopped
+      }
+    }
   }
 
   /** Adds a draft cycle after the last, to plan what comes after the current one. */

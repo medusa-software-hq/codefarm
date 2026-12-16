@@ -8,6 +8,7 @@ import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.serialization.kotlinx.json.json
@@ -15,14 +16,17 @@ import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 import software.medusa.codefarm.backend.channel.InMemoryChannel
+import software.medusa.codefarm.backend.channel.InMemoryJobBell
 import software.medusa.codefarm.backend.core.CycleState
 import software.medusa.codefarm.backend.service.createServices
 import software.medusa.codefarm.backend.storage.TestDatabase
 
 class ApiTest {
   private val channel = InMemoryChannel()
-  private val services = createServices(TestDatabase.create(), channel, channel)
+  private val services = createServices(TestDatabase.create(), channel, channel, InMemoryJobBell())
 
   private fun apiTest(block: suspend ApplicationTestBuilder.() -> Unit) = testApplication {
     application { api(services, iapCallerSource) }
@@ -97,6 +101,54 @@ class ApiTest {
 
     val text = call("dumpCycle", DumpCycleRequest(cycle.id)) { it.bodyAsText() }
     assert(text.contains(""""stage":"draft"""")) { text }
+
+    call("runCycle", RunCycleRequest(cycle.id)) {}
+    val running = call("dumpCycle", DumpCycleRequest(cycle.id)) { it.bodyAsText() }
+    assert(running.contains(""""stage":"work"""")) { running }
+    assert(running.contains(""""state":{"type":"inProgress","stuck":false}""")) { running }
+    call("stopCycle", StopCycleRequest(cycle.id)) {}
+  }
+
+  @Test
+  fun `a program acts as the person whose API key it sends, until it's revoked`() = apiTest {
+    val client = jsonClient()
+    val asPerson: io.ktor.client.request.HttpRequestBuilder.() -> Unit = {
+      header(iapEmailHeader, "accounts.google.com:someone@example.com")
+    }
+    suspend fun post(
+        method: String,
+        body: Any,
+        auth: io.ktor.client.request.HttpRequestBuilder.() -> Unit,
+    ) =
+        client.post("/api/$method") {
+          auth()
+          contentType(ContentType.Application.Json)
+          setBody(body)
+        }
+
+    val created =
+        post("createApiKey", CreateApiKeyRequest("CI"), asPerson).body<CreateApiKeyResponse>()
+    val asProgram: io.ktor.client.request.HttpRequestBuilder.() -> Unit = {
+      header(HttpHeaders.Authorization, "Bearer ${created.key}")
+    }
+    val viaKey = post("summarizeCycles", SummarizeCyclesRequest(), asProgram)
+    assertEquals(HttpStatusCode.OK, viaKey.status)
+    val viaIap = post("summarizeCycles", SummarizeCyclesRequest(), asPerson)
+    assertEquals(viaIap.bodyAsText(), viaKey.bodyAsText())
+
+    val keys = post("dumpApiKeys", DumpApiKeysRequest(), asPerson).body<DumpApiKeysResponse>()
+    val key = keys.apiKeyDumps.single()
+    assertEquals("CI", key.name)
+    assertEquals(created.key.take(10), key.prefix)
+    assertNotNull(key.lastUsedAt)
+
+    assertEquals(
+        HttpStatusCode.OK,
+        post("revokeApiKey", RevokeApiKeyRequest(created.id), asPerson).status,
+    )
+    val refused = post("summarizeCycles", SummarizeCyclesRequest(), asProgram)
+    assertEquals(HttpStatusCode.Unauthorized, refused.status)
+    assertTrue(refused.bodyAsText().contains("invalid_api_key"))
   }
 
   @Test

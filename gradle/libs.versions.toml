@@ -7,6 +7,7 @@ embedded-postgres-binaries = "18.7.0"
 flyway = "13.14.0"
 hikari = "7.1.0"
 jib = "3.5.4"
+jgit = "8.0.0.202612020050-r"
 jooq = "3.21.10"
 kotlin = "2.4.10"
 kotlinx-coroutines = "1.11.0"
@@ -15,6 +16,7 @@ ktfmt = "0.27.0"
 ktor = "3.6.2"
 logback = "1.6.8"
 postgresql = "42.7.15"
+slf4j = "2.0.20"
 
 [libraries]
 # A real PostgreSQL for the tests, local runs and jOOQ's code generation, run from binaries rather
@@ -24,6 +26,7 @@ embedded-postgres-binaries-bom = { module = "io.zonky.test.postgres:embedded-pos
 flyway-core = { module = "org.flywaydb:flyway-core", version.ref = "flyway" }
 flyway-postgresql = { module = "org.flywaydb:flyway-database-postgresql", version.ref = "flyway" }
 hikari = { module = "com.zaxxer:HikariCP", version.ref = "hikari" }
+jgit = { module = "org.eclipse.jgit:org.eclipse.jgit", version.ref = "jgit" }
 jooq = { module = "org.jooq:jooq", version.ref = "jooq" }
 jooq-codegen = { module = "org.jooq:jooq-codegen", version.ref = "jooq" }
 kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }
@@ -38,6 +41,7 @@ ktor-server-core = { module = "io.ktor:ktor-server-core", version.ref = "ktor" }
 ktor-server-netty = { module = "io.ktor:ktor-server-netty", version.ref = "ktor" }
 ktor-server-test-host = { module = "io.ktor:ktor-server-test-host", version.ref = "ktor" }
 logback-classic = { module = "ch.qos.logback:logback-classic", version.ref = "logback" }
+slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "slf4j" }
 postgresql = { module = "org.postgresql:postgresql", version.ref = "postgresql" }
 
 [plugins]

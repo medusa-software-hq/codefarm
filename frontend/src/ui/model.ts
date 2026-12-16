@@ -137,6 +137,17 @@ export function lastWords(job: Job | undefined): string | null {
 export function verdictOf(job: Job): string | null {
   for (const message of job.messages) {
     for (const call of message.tool_calls ?? []) {
+      if (call.function.name === 'verdict') {
+        try {
+          const args = JSON.parse(call.function.arguments) as {
+            approved?: boolean;
+            feedback?: string;
+          };
+          return args.feedback ?? (args.approved === true ? 'Approved' : null);
+        } catch {
+          return call.function.arguments;
+        }
+      }
       if (call.function.name === 'approve' || call.function.name === 'request_changes') {
         try {
           const args = JSON.parse(call.function.arguments) as {
