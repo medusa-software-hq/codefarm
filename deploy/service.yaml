@@ -9,14 +9,14 @@ metadata:
     iam.gke.io/gcp-service-account: service@codefarm-gen2-p-1812c2.iam.gserviceaccount.com
 automountServiceAccountToken: false
 ---
-# Where the database is, and as whom to connect: plain configuration. Only the role's password is
-# secret, the database-password secret that codefarm-gen2-infra declares
+# Where the database is, and as whom to connect, in the Neon project codefarm-gen2-production: plain
+# configuration. Only the role's password is secret, the database-password secret that codefarm-gen2-infra declares
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: database
 data:
-  CODEFARM_DATABASE_HOST: NEON-ENDPOINT-HOST
+  CODEFARM_DATABASE_HOST: ep-soft-field-bgsup7sr.c-9.eu-central-1.aws.neon.tech
   CODEFARM_DATABASE_NAME: codefarm
   CODEFARM_DATABASE_USER: codefarm
 ---
