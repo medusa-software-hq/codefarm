@@ -27,7 +27,9 @@ data object ServiceStarter {
    *
    * Given [apiPort] (0 for any free one), it also serves the API there to programs, telling who
    * calls by their API keys alone. That port serves the same API, but not the keys' own, so a key
-   * can't make or revoke keys; and the headers IAP sets mean nothing there.
+   * can't make or revoke keys; and the headers IAP sets mean nothing there. Its root, which
+   * programs reach at [apiRootPath] of the host they call, names the API's OpenAPI document: the
+   * port's own [apiPath] where it's called directly, the host's root behind the Gateway.
    *
    * The schema is brought up to date before the server listens, so no request meets a table that
    * isn't there yet; the worker never migrates. Every object is made here, before the server
@@ -39,6 +41,7 @@ data object ServiceStarter {
       callerSource: CallerSource,
       workerWake: WorkerWake,
       apiPort: Int? = null,
+      apiRootPath: String = "$apiPath/",
   ): ServiceHandle {
     val dataSource = Database.connect(databaseUrl)
     val opened = mutableListOf<AutoCloseable>(dataSource)
@@ -52,7 +55,9 @@ data object ServiceStarter {
       val main = serve(port, dataSource, callerSource, workerWake, manageApiKeys = true)
       opened += main
       val apiKeys = ApiKeyCallerSource(ApiKeyStore(dataSource))
-      val api = apiPort?.let { serve(it, dataSource, apiKeys, workerWake, manageApiKeys = false) }
+      val api = apiPort?.let {
+        serve(it, dataSource, apiKeys, workerWake, manageApiKeys = false, apiRootPath)
+      }
       api?.let { opened += it }
 
       object : ServiceHandle {
@@ -66,13 +71,17 @@ data object ServiceStarter {
     return started.onFailure { closeAll() }.getOrThrow()
   }
 
-  /** Serves the API on [port], to callers told by [callerSource]. */
+  /**
+   * Serves the API on [port], to callers told by [callerSource], and given [apiRootPath], its root
+   * there, naming its OpenAPI document.
+   */
   private fun serve(
       port: Int,
       dataSource: DataSource,
       callerSource: CallerSource,
       workerWake: WorkerWake,
       manageApiKeys: Boolean,
+      apiRootPath: String? = null,
   ): Server {
     val context =
         ApplicationContext.builder()
@@ -81,18 +90,27 @@ data object ServiceStarter {
             .eagerInitSingletons(true)
             .singletons(
                 CallerFilter(callerSource),
-                TaskController(TaskStore(dataSource), workerWake),
+                TaskController(TaskStore(dataSource), TaskGraphStore(dataSource), workerWake),
                 CycleController(CycleStore(dataSource), workerWake),
-                TaskGraphController(TaskGraphStore(dataSource)),
                 RepositoryController(RepositoryStore(dataSource)),
                 ApiKeyStore(dataSource),
             )
             .properties(
-                mapOf(
-                    "micronaut.application.name" to "service",
-                    "micronaut.server.port" to port,
-                    manageApiKeysProperty to manageApiKeys.toString(),
-                )
+                buildMap {
+                  put("micronaut.application.name", "service")
+                  put("micronaut.server.port", port)
+                  put(manageApiKeysProperty, manageApiKeys.toString())
+                  // Every field the OpenAPI document requires, even a null or an empty list
+                  put("micronaut.serde.serialization.inclusion", "ALWAYS")
+                  apiRootPath?.let {
+                    put(apiRootPathProperty, it)
+                    // The host and scheme the caller reached the API at, for the full URLs of
+                    // its root: the Gateway keeps the host, and says the scheme it was called by
+                    put("micronaut.server.host-resolution.host-header", "Host")
+                    put("micronaut.server.host-resolution.protocol-header", "X-Forwarded-Proto")
+                    put("micronaut.server.host-resolution.port-in-host", true)
+                  }
+                }
             )
             .start()
 

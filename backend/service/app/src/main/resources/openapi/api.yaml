@@ -1,0 +1,601 @@
+openapi: 3.0.3
+info:
+  title: Codefarm API
+  version: "1"
+  description: |
+    Codefarm runs coding agents on tasks. A person plans their work in cycles, each a graph of
+    tasks, runs the current cycle, and follows, reviews and approves each task's work, which is
+    published as pull requests in the GitHub repositories the task works on.
+
+    Programs call it at the environment's `api.` host with an API key of their own, made in the
+    frontend under "API keys", acting as the person who made it.
+
+    This document is the API's source of truth: the service's controllers are generated from it.
+servers:
+  - url: /
+security:
+  - apiKey: []
+tags:
+  - name: root
+    description: Where a program finds this document.
+  - name: repositories
+    description: The repositories tasks may work on, one list for everyone.
+  - name: cycles
+    description: The person's sequence of cycles, and running the current one.
+  - name: tasks
+    description: The person's tasks, as their cycle edits and runs them.
+
+paths:
+  /:
+    get:
+      tags: [root]
+      operationId: getRoot
+      summary: Where this document is
+      description: Open to anyone, as is the document itself, at `openapi.yaml`.
+      security: []
+      responses:
+        "200":
+          description: Where this document is.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Root" }
+
+  /repositories:
+    get:
+      tags: [repositories]
+      operationId: listRepositories
+      summary: The repositories tasks may work on
+      responses:
+        "200":
+          description: The repositories, by name.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ListedRepository" }
+    post:
+      tags: [repositories]
+      operationId: addRepository
+      summary: Lists a repository for tasks to work on
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RepositoryForm" }
+      responses:
+        "204": { description: Listed. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /repositories/{owner}/{name}:
+    parameters:
+      - { name: owner, in: path, required: true, schema: { type: string } }
+      - { name: name, in: path, required: true, schema: { type: string } }
+    delete:
+      tags: [repositories]
+      operationId: removeRepository
+      summary: Takes a repository off the list, unless a task that wasn't published works on it
+      responses:
+        "204": { description: Taken off. }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /cycles:
+    get:
+      tags: [cycles]
+      operationId: listCycles
+      summary: The person's cycles, in order, with a current one to edit if they had none
+      responses:
+        "200":
+          description: The cycles.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/CycleSummary" }
+    post:
+      tags: [cycles]
+      operationId: createCycle
+      summary: Adds a draft cycle after the last
+      responses:
+        "200": { $ref: "#/components/responses/Created" }
+
+  /cycles/next:
+    post:
+      tags: [cycles]
+      operationId: nextCycle
+      summary: Starts the next cycle, once the current one isn't running
+      description: |
+        The current cycle becomes past, with any task that wasn't published left in it unfinished,
+        and the first draft cycle, or a new one, becomes current.
+      responses:
+        "200": { $ref: "#/components/responses/Created" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /cycles/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [cycles]
+      operationId: getCycle
+      summary: A cycle, with its graph of tasks
+      responses:
+        "200":
+          description: The cycle.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Cycle" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [cycles]
+      operationId: deleteCycle
+      summary: Deletes a draft cycle, with its tasks
+      responses:
+        "204": { description: Deleted. }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /cycles/{id}/run:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [cycles]
+      operationId: runCycle
+      summary: Runs the current cycle, starting its tasks as their dependencies are published
+      responses:
+        "204": { description: Running. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /cycles/{id}/stop:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [cycles]
+      operationId: stopCycle
+      summary: Stops the running cycle, taking it back to editing, its tasks to drafts
+      responses:
+        "204": { description: Stopped. }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /cycles/{id}/tasks:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [tasks]
+      operationId: addTask
+      summary: Adds a draft task to a cycle whose graph can change
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TaskForm" }
+      responses:
+        "200": { $ref: "#/components/responses/Created" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /tasks/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [tasks]
+      operationId: getTask
+      summary: A task, with what its jobs did
+      responses:
+        "200":
+          description: The task.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Task" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [tasks]
+      operationId: editTask
+      summary: Changes a draft task
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TaskForm" }
+      responses:
+        "204": { description: Changed. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+    delete:
+      tags: [tasks]
+      operationId: deleteTask
+      summary: Deletes a draft task
+      responses:
+        "204": { description: Deleted. }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /tasks/{id}/dependencies:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    put:
+      tags: [tasks]
+      operationId: setDependencies
+      summary: Sets the tasks a draft task depends on, whose published work it builds on
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Dependencies" }
+      responses:
+        "204": { description: Set. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /tasks/{id}/feedback:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [tasks]
+      operationId: sendFeedback
+      summary: Has the task's agent work on it again, at any stage, with the person's feedback
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Feedback" }
+      responses:
+        "202": { description: Queued. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /tasks/{id}/retry:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [tasks]
+      operationId: retryTask
+      summary: Does the task's stage again, e.g. after its job failed
+      responses:
+        "202": { description: Queued. }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /tasks/{id}/approve:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [tasks]
+      operationId: approveTask
+      summary: Approves the work submitted on a task waiting for the person's review, to publish it
+      responses:
+        "202": { description: Queued. }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /tasks/{id}/cancel:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [tasks]
+      operationId: cancelTask
+      summary: Stops the task's job, if it has one
+      responses:
+        "204": { description: Stopped. }
+
+components:
+  securitySchemes:
+    apiKey:
+      type: http
+      scheme: bearer
+      description: An API key, `cf_…`, made in the frontend under "API keys".
+
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+  responses:
+    Created:
+      description: Done; the ID of the cycle or task it made.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Created" }
+    BadRequest:
+      description: What was sent isn't valid, as the error says.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ApiError" }
+    NotFound:
+      description: There's no such cycle, task or repository.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ApiError" }
+    Conflict:
+      description: It can't be done now, as the error says.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ApiError" }
+
+  schemas:
+    Root:
+      type: object
+      required: [openapi_url]
+      properties:
+        openapi_url:
+          type: string
+          format: uri
+          description: The full URL of this OpenAPI document.
+
+    ApiError:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          description: What's wrong, for a person to read.
+
+    Created:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string, format: uuid }
+
+    ListedRepository:
+      description: A repository Codefarm's tasks may work on.
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          description: Its name on GitHub, as `owner/name`.
+
+    RepositoryForm:
+      description: A repository to list.
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          description: Its name on GitHub, as `owner/name`.
+
+    CycleState:
+      description: |
+        Where a cycle is in the person's sequence: `past`; the current one, `editing`, `running`,
+        or `done` once all its tasks were published; or a `draft` of one to come.
+      type: string
+      enum: [past, editing, running, done, draft]
+
+    Stage:
+      description: |
+        What a task is doing: it's a `draft` while its cycle is edited, it's `waiting` for the
+        tasks it depends on to be published, its agent works on it (`work`), an AI or the person
+        reviews the work (`ai_review`, `human_review`), or the work is being published
+        (`publish`), or was (`published`).
+      type: string
+      enum: [draft, waiting, work, ai_review, human_review, publish, published]
+
+    JobKind:
+      description: "`work`, where the agent works, `review`, where an AI reviews, or `publish`."
+      type: string
+      enum: [work, review, publish]
+
+    JobState:
+      type: string
+      enum: [queued, running, done, failed, cancelled]
+
+    CycleSummary:
+      description: A cycle of the person's sequence, as its list shows it.
+      type: object
+      required: [id, number, state, tasks, published]
+      properties:
+        id: { type: string, format: uuid }
+        number:
+          type: integer
+          description: Where it is in the sequence, from 1.
+        state: { $ref: "#/components/schemas/CycleState" }
+        tasks:
+          type: integer
+          description: How many tasks it has.
+        published:
+          type: integer
+          description: How many of them were published.
+
+    Cycle:
+      type: object
+      required: [id, number, state, tasks]
+      properties:
+        id: { type: string, format: uuid }
+        number:
+          type: integer
+          description: Where it is in the sequence, from 1.
+        state: { $ref: "#/components/schemas/CycleState" }
+        tasks:
+          type: array
+          description: Its tasks, in the order they were added.
+          items: { $ref: "#/components/schemas/TaskNode" }
+
+    TaskNode:
+      description: A task as its cycle's graph shows it.
+      type: object
+      required: [id, title, stage, state, dependsOn]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+        stage: { $ref: "#/components/schemas/Stage" }
+        state:
+          description: How its latest job went, if it has one.
+          allOf: [{ $ref: "#/components/schemas/JobState" }]
+          nullable: true
+        dependsOn:
+          type: array
+          description: The tasks it depends on; the graph's edges into it.
+          items: { type: string, format: uuid }
+
+    TaskForm:
+      description: |
+        A draft task, as the person writes it: its title, named after its description's first line
+        if it's left blank, what to do, the listed repositories it works on, and the reviews its
+        work goes through before it's published.
+      type: object
+      required: [description]
+      properties:
+        title:
+          type: string
+          default: ""
+        description: { type: string }
+        repositories:
+          type: array
+          description: The repositories it works on, as `owner/name`, each listed; 1 to 5.
+          items: { type: string }
+          default: []
+        aiReview:
+          type: boolean
+          default: false
+        humanReview:
+          type: boolean
+          default: false
+
+    Dependencies:
+      description: The tasks a task depends on.
+      type: object
+      required: [dependsOn]
+      properties:
+        dependsOn:
+          type: array
+          items: { type: string, format: uuid }
+
+    Feedback:
+      type: object
+      required: [content]
+      properties:
+        content: { type: string }
+
+    TaskLink:
+      description: Another task, related to the one seen.
+      type: object
+      required: [id, title, stage]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+        stage: { $ref: "#/components/schemas/Stage" }
+
+    TaskRepository:
+      description: |
+        A repository the task works on, what the agent submitted there, to be published with its
+        title and description, and its pull request, once published.
+      type: object
+      required: [name, title, description, pullRequestUrl]
+      properties:
+        name:
+          type: string
+          description: Its name on GitHub, as `owner/name`.
+        title: { type: string, nullable: true }
+        description: { type: string, nullable: true }
+        pullRequestUrl: { type: string, nullable: true }
+
+    ToolCallFunction:
+      type: object
+      required: [name, arguments]
+      properties:
+        name: { type: string }
+        arguments:
+          type: string
+          description: The call's arguments, as JSON.
+
+    ToolCall:
+      description: A call of a tool the model made, which a `tool` message with the same ID answers.
+      type: object
+      required: [id, function, type]
+      properties:
+        id: { type: string }
+        function: { $ref: "#/components/schemas/ToolCallFunction" }
+        type: { type: string }
+
+    Message:
+      description: A message of a job's log, in the shape of OpenAI's chat completions API.
+      type: object
+      required: [role, content, tool_calls, tool_call_id]
+      properties:
+        role:
+          type: string
+          description: "`system`, `user`, `assistant` or `tool`."
+        content: { type: string, nullable: true }
+        tool_calls:
+          type: array
+          nullable: true
+          items: { $ref: "#/components/schemas/ToolCall" }
+        tool_call_id: { type: string, nullable: true }
+
+    Job:
+      description: A job of a task; a run of its agent, a review by an AI, or publishing it.
+      type: object
+      required: [kind, state, partial, step, error, approved, messages]
+      properties:
+        kind: { $ref: "#/components/schemas/JobKind" }
+        state: { $ref: "#/components/schemas/JobState" }
+        partial:
+          type: string
+          nullable: true
+          description: The answer being written, not saved as a message yet.
+        step:
+          type: string
+          nullable: true
+          description: What the worker is doing besides asking the model, e.g. starting the sandbox.
+        error: { type: string, nullable: true }
+        approved:
+          type: boolean
+          nullable: true
+          description: What a review concluded; whether it approved the work, or asked for changes.
+        messages:
+          type: array
+          description: Its log; what started it, and what its agent or reviewer did.
+          items: { $ref: "#/components/schemas/Message" }
+
+    Task:
+      type: object
+      required:
+        - id
+        - title
+        - description
+        - branch
+        - aiReview
+        - humanReview
+        - stage
+        - repositories
+        - dependsOn
+        - dependents
+        - jobs
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+        description: { type: string }
+        branch:
+          type: string
+          description: The branch the task's work is submitted to, in each of its repositories.
+        aiReview:
+          type: boolean
+          description: Whether an AI reviews its work before it's published.
+        humanReview:
+          type: boolean
+          description: Whether the person reviews its work before it's published, after any AI review.
+        stage: { $ref: "#/components/schemas/Stage" }
+        repositories:
+          type: array
+          items: { $ref: "#/components/schemas/TaskRepository" }
+        dependsOn:
+          type: array
+          description: The tasks it depends on, whose published work it builds on.
+          items: { $ref: "#/components/schemas/TaskLink" }
+        dependents:
+          type: array
+          description: The tasks that depend on it.
+          items: { $ref: "#/components/schemas/TaskLink" }
+        jobs:
+          type: array
+          description: Its jobs, in order.
+          items: { $ref: "#/components/schemas/Job" }
