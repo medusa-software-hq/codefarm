@@ -190,10 +190,25 @@ jobs:
           kubectl logs "$job" -n "$namespace" || true
           [ "$complete" = true ]
 
-      # Fails if a Deployment's new pods don't become ready, leaving the old ones serving
+      # Deletes what deploy/ no longer declares: objects of these kinds with its label that this
+      # apply doesn't name, so a renamed Deployment doesn't keep running. The migration Jobs have
+      # no label, and Jobs aren't listed. Fails if a Deployment's new pods don't become ready,
+      # leaving the old ones serving
       - name: Apply
         run: |
-          kubectl apply --kustomize release
+          kinds=(
+            core/v1/ConfigMap
+            core/v1/Service
+            core/v1/ServiceAccount
+            apps/v1/Deployment
+            gateway.networking.k8s.io/v1/HTTPRoute
+            networking.gke.io/v1/GCPBackendPolicy
+            networking.gke.io/v1/HealthCheckPolicy
+          )
+          allowlist=()
+          for kind in "${kinds[@]}"; do allowlist+=(--prune-allowlist "$kind"); done
+          kubectl apply --kustomize release --prune \
+            --selector app.kubernetes.io/part-of=codefarm-gen2 "${allowlist[@]}"
           for deployment in service worker frontend; do
             kubectl rollout status "deployment/$deployment" \
               --namespace codefarm-gen2-production --timeout 180s

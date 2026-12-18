@@ -34,7 +34,7 @@ They signal each other through Pub/Sub, with Google's client: the topic `jobs` w
 
 ## Deployment
 
-Each push to `trunk/gen2` is checked, then deployed by [the Deploy workflow](.github/workflows/deploy.yml), as `deployer@` of gen2's production project, which codefarm-gen2-infra declares. It pushes both images to gen2's Artifact Registry, pins them by digest in the manifests under `deploy/`, applies those with Kustomize in the `codefarm-gen2-production` namespace, and waits for the rollout. What runs in the namespace (Deployments, Services, the HTTPRoute and its IAP and health-check policies) is declared here; codefarm-gen2-infra and organization-infra provision what lasts around it.
+Each push to `trunk/gen2` is checked, then deployed by [the Deploy workflow](.github/workflows/deploy.yml), as `deployer@` of gen2's production project, which codefarm-gen2-infra declares. It pushes both images to gen2's Artifact Registry, pins them by digest in the manifests under `deploy/`, migrates the database in a Job, applies the manifests with Kustomize in the `codefarm-gen2-production` namespace, and waits for the rollout. The apply prunes: what `deploy/` no longer declares, among the objects it labels `app.kubernetes.io/part-of: codefarm-gen2`, is deleted, so renaming or dropping an object there needs no manual cleanup. What runs in the namespace (Deployments, Services, the HTTPRoute and its IAP and health-check policies) is declared here; codefarm-gen2-infra and organization-infra provision what lasts around it.
 
 ## Modules
 

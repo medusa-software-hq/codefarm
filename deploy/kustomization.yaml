@@ -5,6 +5,13 @@ kind: Kustomization
 
 namespace: codefarm-gen2-production
 
+# Marks what CI applies, so the deploy can delete what was dropped or renamed here: whatever has
+# this label but is no longer declared. Not in selectors, which can't change on a Deployment
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: codefarm-gen2
+    includeSelectors: false
+
 resources:
   - service.yaml
   - worker.yaml
