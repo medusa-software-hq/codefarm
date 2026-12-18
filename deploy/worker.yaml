@@ -50,9 +50,11 @@ spec:
             - configMapRef:
                 name: database
           resources:
+            # Within the namespace's quota, with the service, the frontend, the migration Job and a
+            # rollout's extra pod
             requests:
               cpu: 25m
-              memory: 384Mi
+              memory: 256Mi
             limits:
               memory: 512Mi
           securityContext:
