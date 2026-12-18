@@ -15,8 +15,8 @@ import software.medusa.codefarm.backend.core.CycleId
 import software.medusa.codefarm.backend.core.RunId
 
 /**
- * The herald and the lookout of one process: on their own where everything runs in it, or fed by
- * [PostgresChannel] with what other processes announce.
+ * The herald and the lookout of one process: on their own where everything runs in it, or fed with
+ * what other processes announce.
  */
 class InMemoryChannel : ChangeHerald, ChangeLookout {
   private sealed interface Change {
@@ -69,7 +69,7 @@ class InMemoryChannel : ChangeHerald, ChangeLookout {
   }
 }
 
-/** The job bell of one process: on its own, or rung by [PostgresChannel] for other processes. */
+/** The job bell of one process: on its own, or rung for what other processes announce. */
 class InMemoryJobBell : JobBell {
   // Holds at most one ring that nobody was waiting for
   private val rings = Channel<Unit>(Channel.CONFLATED)

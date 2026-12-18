@@ -1,8 +1,9 @@
 package software.medusa.codefarm.backend.main.worker
 
 import org.slf4j.LoggerFactory
-import software.medusa.codefarm.backend.channel.PostgresChannel
 import software.medusa.codefarm.backend.domain.createServices
+import software.medusa.codefarm.backend.gcpsupport.Hearing
+import software.medusa.codefarm.backend.gcpsupport.clusterChannel
 import software.medusa.codefarm.backend.gcpsupport.clusterDatabase
 import software.medusa.codefarm.backend.gcpsupport.clusterSecrets
 import software.medusa.codefarm.backend.storage.Database
@@ -36,7 +37,7 @@ fun main() {
       )
 
   val dataSource = Database.connect(database.jdbcUrl, database.user, database.password)
-  val channel = PostgresChannel(dataSource, database::open)
+  val channel = clusterChannel(Hearing.ChangesAndJobs)
   val services = createServices(dataSource, herald = channel, lookout = channel, bell = channel)
   val worker = startWorker(services, channel, settings)
   // On SIGTERM, the worker gives its jobs back, so the next process needn't wait for the leases

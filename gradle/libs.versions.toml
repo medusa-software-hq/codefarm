@@ -5,6 +5,8 @@ embedded-postgres = "2.2.3"
 # The PostgreSQL the tests and code generation run, as Neon does
 embedded-postgres-binaries = "18.7.0"
 flyway = "13.14.0"
+# Google Cloud's Java libraries, at versions known to work together
+google-cloud-bom = "26.97.0"
 hikari = "7.1.0"
 jib = "3.5.4"
 jgit = "8.0.0.202612020050-r"
@@ -23,6 +25,9 @@ slf4j = "2.0.20"
 # than a container
 embedded-postgres = { module = "io.zonky.test:embedded-postgres", version.ref = "embedded-postgres" }
 embedded-postgres-binaries-bom = { module = "io.zonky.test.postgres:embedded-postgres-binaries-bom", version.ref = "embedded-postgres-binaries" }
+google-cloud-bom = { module = "com.google.cloud:libraries-bom", version.ref = "google-cloud-bom" }
+google-cloud-pubsub = { module = "com.google.cloud:google-cloud-pubsub" }
+google-cloud-secretmanager = { module = "com.google.cloud:google-cloud-secretmanager" }
 flyway-core = { module = "org.flywaydb:flyway-core", version.ref = "flyway" }
 flyway-postgresql = { module = "org.flywaydb:flyway-database-postgresql", version.ref = "flyway" }
 hikari = { module = "com.zaxxer:HikariCP", version.ref = "hikari" }

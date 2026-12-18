@@ -2,11 +2,11 @@ package software.medusa.codefarm.backend.localstack
 
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres
 import java.nio.file.Path
-import java.sql.Connection
 import javax.sql.DataSource
 import kotlin.io.path.createDirectories
 import org.slf4j.LoggerFactory
-import software.medusa.codefarm.backend.channel.PostgresChannel
+import software.medusa.codefarm.backend.channel.InMemoryChannel
+import software.medusa.codefarm.backend.channel.InMemoryJobBell
 import software.medusa.codefarm.backend.domain.createServices
 import software.medusa.codefarm.backend.storage.Database
 import software.medusa.codefarm.backend.webapi.ApiStarter
@@ -26,24 +26,19 @@ private val logger = LoggerFactory.getLogger("software.medusa.codefarm.backend.l
 /**
  * Codefarm on a developer's machine, the API and the worker in one process: over
  * `CODEFARM_DATABASE_URL` if it's set, or else a fresh embedded PostgreSQL, migrated; with
- * `CODEFARM_LOCAL_CALLER` (or `dev@localhost`) as the one caller, as there is no IAP. They talk
- * through Postgres as in the cluster, so what works here works across processes.
+ * `CODEFARM_LOCAL_CALLER` (or `dev@localhost`) as the one caller, as there is no IAP. They signal
+ * each other in memory, where the cluster's pods use Pub/Sub.
  */
 fun main() {
-  val (dataSource, listen) = localDatabase()
+  val dataSource = localDatabase()
   val caller = System.getenv("CODEFARM_LOCAL_CALLER")?.takeIf { it.isNotBlank() } ?: "dev@localhost"
-  val channel = PostgresChannel(dataSource, listen)
-  val services = createServices(dataSource, herald = channel, lookout = channel, bell = channel)
+  val channel = InMemoryChannel()
+  val bell = InMemoryJobBell()
+  val services = createServices(dataSource, herald = channel, lookout = channel, bell = bell)
 
-  val worker = localWorkerSettings()?.let { startWorker(services, channel, it) }
+  val worker = localWorkerSettings()?.let { startWorker(services, bell, it) }
   if (worker == null) logger.warn("The worker isn't configured, so jobs wait")
-  Runtime.getRuntime()
-      .addShutdownHook(
-          Thread {
-            worker?.close()
-            channel.close()
-          }
-      )
+  worker?.let { Runtime.getRuntime().addShutdownHook(Thread(it::close)) }
 
   ApiStarter.start(port, services, fixedCallerSource(caller)).use {
     logger.info("Listening on port {}", it.port)
@@ -51,16 +46,11 @@ fun main() {
   }
 }
 
-/** The database to use, and how to open a connection of its own to it. */
-private fun localDatabase(): Pair<DataSource, () -> Connection> {
-  val connection = databaseUrl()?.let(::databaseConnectionOf)
-  if (connection != null) {
-    return Database.connect(connection.jdbcUrl, connection.user, connection.password) to
-        connection::open
-  }
-  val embedded = EmbeddedPostgres.start().postgresDatabase.also { Database.migrate(it) }
-  return embedded to { embedded.connection }
-}
+/** The database `CODEFARM_DATABASE_URL` names, or else a fresh embedded one, migrated. */
+private fun localDatabase(): DataSource =
+    databaseUrl()?.let(::databaseConnectionOf)?.let {
+      Database.connect(it.jdbcUrl, it.user, it.password)
+    } ?: EmbeddedPostgres.start().postgresDatabase.also { Database.migrate(it) }
 
 /**
  * The worker, if `CODEFARM_LLM_API_KEY` and `CODEFARM_GITHUB_TOKEN` are set: in Sprites if

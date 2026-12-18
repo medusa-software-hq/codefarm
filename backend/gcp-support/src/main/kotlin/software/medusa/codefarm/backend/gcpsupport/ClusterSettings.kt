@@ -1,8 +1,5 @@
 package software.medusa.codefarm.backend.gcpsupport
 
-import java.sql.Connection
-import java.sql.DriverManager
-
 /**
  * What a production entry point is started with, read from its environment. Required, with no
  * defaults: a process started without one is misconfigured, and should fail to start rather than
@@ -16,9 +13,6 @@ fun clusterSecrets(): GoogleSecrets = GoogleSecrets(requiredEnv("CODEFARM_SECRET
 
 /** Where the database is, and as whom to connect. */
 data class ClusterDatabase(val jdbcUrl: String, val user: String, val password: String) {
-  /** A connection of its own, outside any pool. */
-  fun open(): Connection = DriverManager.getConnection(jdbcUrl, user, password)
-
   override fun toString() = "ClusterDatabase($jdbcUrl, $user)"
 }
 
@@ -34,3 +28,10 @@ fun clusterDatabase(secrets: GoogleSecrets = clusterSecrets()): ClusterDatabase 
         requiredEnv("CODEFARM_DATABASE_USER"),
         secrets.read("database-password"),
     )
+
+/**
+ * The signals between this pod and the others, over Pub/Sub in the project `GOOGLE_CLOUD_PROJECT`
+ * names, as the pod `HOSTNAME` names.
+ */
+fun clusterChannel(hearing: Hearing): PubSubChannel =
+    PubSubChannel(requiredEnv("GOOGLE_CLOUD_PROJECT"), requiredEnv("HOSTNAME"), hearing)

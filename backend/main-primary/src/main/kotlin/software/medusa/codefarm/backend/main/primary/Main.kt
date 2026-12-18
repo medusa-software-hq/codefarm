@@ -1,8 +1,9 @@
 package software.medusa.codefarm.backend.main.primary
 
 import org.slf4j.LoggerFactory
-import software.medusa.codefarm.backend.channel.PostgresChannel
 import software.medusa.codefarm.backend.domain.createServices
+import software.medusa.codefarm.backend.gcpsupport.Hearing
+import software.medusa.codefarm.backend.gcpsupport.clusterChannel
 import software.medusa.codefarm.backend.gcpsupport.clusterDatabase
 import software.medusa.codefarm.backend.storage.Database
 import software.medusa.codefarm.backend.webapi.ApiStarter
@@ -28,12 +29,12 @@ fun main(args: Array<String>) {
 
 /**
  * Answers the API over the cluster's database, telling callers by IAP. The worker runs in a
- * Deployment of its own; the two hear each other's changes and jobs through Postgres.
+ * Deployment of its own; the two hear each other's changes and jobs through Pub/Sub.
  */
 private fun serve() {
   val database = clusterDatabase()
   val dataSource = Database.connect(database.jdbcUrl, database.user, database.password)
-  val channel = PostgresChannel(dataSource, database::open)
+  val channel = clusterChannel(Hearing.Changes)
   val services = createServices(dataSource, herald = channel, lookout = channel, bell = channel)
   Runtime.getRuntime().addShutdownHook(Thread(channel::close))
 

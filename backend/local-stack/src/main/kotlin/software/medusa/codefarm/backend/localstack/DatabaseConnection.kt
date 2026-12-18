@@ -2,14 +2,9 @@ package software.medusa.codefarm.backend.localstack
 
 import java.net.URI
 import java.net.URLDecoder
-import java.sql.Connection
-import java.sql.DriverManager
 
 /** Where a developer's database is, and as whom to connect. */
-data class DatabaseConnection(val jdbcUrl: String, val user: String?, val password: String?) {
-  /** A connection of its own, outside any pool. */
-  fun open(): Connection = DriverManager.getConnection(jdbcUrl, user, password)
-}
+data class DatabaseConnection(val jdbcUrl: String, val user: String?, val password: String?)
 
 /**
  * A connection string as Neon gives it
