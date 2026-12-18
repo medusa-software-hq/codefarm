@@ -3,7 +3,7 @@ package software.medusa.codefarm.backend.worker.workspace
 import java.io.IOException
 import kotlin.time.Duration
 import software.medusa.codefarm.backend.core.TaskId
-import software.medusa.codefarm.backend.service.WorkspaceLink
+import software.medusa.codefarm.backend.domain_logic.WorkspaceLink
 
 /**
  * What a command did: its exit code, null if it was killed at its timeout, and its output's end.

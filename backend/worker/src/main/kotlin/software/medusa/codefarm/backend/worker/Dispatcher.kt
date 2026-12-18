@@ -1,5 +1,6 @@
 package software.medusa.codefarm.backend.worker
 
+import java.time.Instant
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -20,8 +21,8 @@ import org.slf4j.LoggerFactory
 import org.slf4j.MDC
 import software.medusa.codefarm.backend.channel.JobBell
 import software.medusa.codefarm.backend.core.LeaseLostException
-import software.medusa.codefarm.backend.service.JobClaim
-import software.medusa.codefarm.backend.service.WorkService
+import software.medusa.codefarm.backend.domain_logic.JobClaim
+import software.medusa.codefarm.backend.domain_logic.WorkService
 
 /**
  * Does one claimed job. It calls services at its start and end, and makes external calls in
@@ -61,7 +62,7 @@ class Dispatcher(
       val claim = claimNext()
       if (claim == null) {
         slots.release()
-        bell.awaitRing(until = io { work.nextDueAt() })
+        awaitWork()
       } else {
         launch(MDCContext(mdcWith("job", claim.id.value.toString()))) {
           try {
@@ -84,6 +85,20 @@ class Dispatcher(
         delay(settings.pauseAfterError)
         null
       }
+
+  /** Sleeps until the bell rings or the next job is due; a database error only shortens it. */
+  private suspend fun awaitWork() {
+    val until =
+        try {
+          io { work.nextDueAt() }
+        } catch (e: CancellationException) {
+          throw e
+        } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+          logger.error("Failed to read when the next job is due", e)
+          Instant.now().plus(settings.pauseAfterError.toJavaDuration())
+        }
+    bell.awaitRing(until = until)
+  }
 
   private suspend fun handle(claim: JobClaim) {
     logger.info("Handling {} (tries so far: {})", claim.job, claim.tries)

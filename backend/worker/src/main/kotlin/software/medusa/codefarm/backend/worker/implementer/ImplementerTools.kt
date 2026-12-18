@@ -11,11 +11,11 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import software.medusa.codefarm.backend.core.RepositoryName
 import software.medusa.codefarm.backend.core.RunItem
-import software.medusa.codefarm.backend.service.AttemptContext
-import software.medusa.codefarm.backend.service.CiService
-import software.medusa.codefarm.backend.service.CompleteAttemptOutcome
-import software.medusa.codefarm.backend.service.JobClaim
-import software.medusa.codefarm.backend.service.WorkService
+import software.medusa.codefarm.backend.domain_logic.AttemptContext
+import software.medusa.codefarm.backend.domain_logic.CiService
+import software.medusa.codefarm.backend.domain_logic.CompleteAttemptOutcome
+import software.medusa.codefarm.backend.domain_logic.JobClaim
+import software.medusa.codefarm.backend.domain_logic.WorkService
 import software.medusa.codefarm.backend.worker.agent.AgentTools
 import software.medusa.codefarm.backend.worker.agent.ToolSpec
 import software.medusa.codefarm.backend.worker.agent.accepted
