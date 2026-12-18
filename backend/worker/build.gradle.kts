@@ -6,7 +6,7 @@ plugins {
 // Background work: the dispatcher that claims jobs, and the handlers that do them, with the model,
 // the workspaces agents work in, and GitHub
 dependencies {
-  api(project(":backend:service"))
+  api(project(":backend:domain-logic"))
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.kotlinx.coroutines.slf4j)
   implementation(libs.kotlinx.serialization.json)

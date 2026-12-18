@@ -11,7 +11,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import software.medusa.codefarm.backend.core.RepositoryName
 import software.medusa.codefarm.backend.core.RunItem
-import software.medusa.codefarm.backend.service.AiReviewContext
+import software.medusa.codefarm.backend.domain.AiReviewContext
 import software.medusa.codefarm.backend.worker.agent.AgentTools
 import software.medusa.codefarm.backend.worker.agent.ToolSpec
 import software.medusa.codefarm.backend.worker.agent.accepted

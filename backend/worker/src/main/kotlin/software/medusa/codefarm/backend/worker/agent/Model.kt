@@ -56,6 +56,11 @@ data class ModelSettings(
     val baseUrl: String = "https://openrouter.ai/api/v1",
 )
 
+/** The model the worker asks: `CODEFARM_MODEL`, or the default, through OpenRouter. */
+fun modelSettings(apiKey: () -> String): ModelSettings =
+    System.getenv("CODEFARM_MODEL")?.takeIf { it.isNotBlank() }?.let { ModelSettings(apiKey, it) }
+        ?: ModelSettings(apiKey)
+
 /** A model behind a chat completions API. Not streamed: run items are saved per turn. */
 class ChatCompletionsModel(private val settings: ModelSettings) : Model {
   private val client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build()

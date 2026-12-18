@@ -10,7 +10,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
 import software.medusa.codefarm.backend.channel.JobBell
-import software.medusa.codefarm.backend.service.Services
+import software.medusa.codefarm.backend.domain.Services
 import software.medusa.codefarm.backend.worker.agent.AgentLoop
 import software.medusa.codefarm.backend.worker.agent.ChatCompletionsModel
 import software.medusa.codefarm.backend.worker.agent.ModelSettings

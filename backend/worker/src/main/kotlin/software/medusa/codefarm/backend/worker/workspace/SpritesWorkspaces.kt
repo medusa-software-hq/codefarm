@@ -16,7 +16,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import software.medusa.codefarm.backend.core.TaskId
 import software.medusa.codefarm.backend.core.newUuid
-import software.medusa.codefarm.backend.service.WorkspaceLink
+import software.medusa.codefarm.backend.domain.WorkspaceLink
 
 /** Where Sprites are, and the token to reach them with, asked for again on every call. */
 data class SpritesSettings(

@@ -14,7 +14,10 @@ import software.medusa.codefarm.backend.core.CommitHash
 import software.medusa.codefarm.backend.core.CycleId
 import software.medusa.codefarm.backend.core.RunId
 
-/** The herald and the lookout of one process, where the API and the worker run together. */
+/**
+ * The herald and the lookout of one process: on their own where everything runs in it, or fed by
+ * [PostgresChannel] with what other processes announce.
+ */
 class InMemoryChannel : ChangeHerald, ChangeLookout {
   private sealed interface Change {
     data class Cycle(val id: CycleId) : Change
@@ -22,6 +25,9 @@ class InMemoryChannel : ChangeHerald, ChangeLookout {
     data class Run(val id: RunId) : Change
 
     data class Ci(val commit: CommitHash) : Change
+
+    /** Anything may have changed, as after signals may have been lost. */
+    data object Any : Change
   }
 
   private val changes = MutableSharedFlow<Change>(extraBufferCapacity = bufferCapacity)
@@ -38,6 +44,11 @@ class InMemoryChannel : ChangeHerald, ChangeLookout {
     changes.tryEmit(Change.Ci(commit))
   }
 
+  /** Tells every watcher to read again, as when signals may have been lost. */
+  fun announceEverything() {
+    changes.tryEmit(Change.Any)
+  }
+
   override fun watchCycle(id: CycleId) = watch(Change.Cycle(id))
 
   override fun watchRun(id: RunId) = watch(Change.Run(id))
@@ -48,7 +59,7 @@ class InMemoryChannel : ChangeHerald, ChangeLookout {
       changes
           // Not onStart, which would leave a gap between the first emission and the subscription
           .onSubscription { emit(change) }
-          .filter { it == change }
+          .filter { it == change || it == Change.Any }
           .map {}
           // A slow reader gets one signal, not a backlog
           .conflate()
@@ -58,7 +69,7 @@ class InMemoryChannel : ChangeHerald, ChangeLookout {
   }
 }
 
-/** The job bell of one process, where the API and the worker run together. */
+/** The job bell of one process: on its own, or rung by [PostgresChannel] for other processes. */
 class InMemoryJobBell : JobBell {
   // Holds at most one ring that nobody was waiting for
   private val rings = Channel<Unit>(Channel.CONFLATED)

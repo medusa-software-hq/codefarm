@@ -1,11 +1,12 @@
-# The service, which answers the API, from the image Jib builds
+# The service, which answers the API, from the primary image Jib builds. It keeps the name it had
+# when it also ran the worker, as the route and its policies name it
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: service
   annotations:
-    # What the pods act as in Google Cloud, through Workload Identity: it reads the secrets, which
-    # codefarm-gen2-infra declares
+    # What the pods act as in Google Cloud, through Workload Identity: it reads the database's
+    # password, which codefarm-gen2-infra declares
     iam.gke.io/gcp-service-account: service@codefarm-gen2-p-1812c2.iam.gserviceaccount.com
 automountServiceAccountToken: false
 ---
@@ -38,40 +39,10 @@ spec:
       # Nodes that serve Workload Identity, which reading the secrets needs
       nodeSelector:
         iam.gke.io/gke-metadata-server-enabled: 'true'
-      # Migrates the database before the new version starts, from the same image
-      initContainers:
-        - name: migrate
-          image: service
-          command:
-            - java
-            - -Dlogback.configurationFile=logback-json.xml
-            - -cp
-            - '@/app/jib-classpath-file'
-            - software.medusa.codefarm.backend.main.Migrate
-          env:
-            - name: GOOGLE_CLOUD_PROJECT
-              value: codefarm-gen2-p-1812c2
-            - name: CODEFARM_SECRETS_PROJECT
-              value: codefarm-gen2-p-1812c2
-          envFrom:
-            - configMapRef:
-                name: database
-          resources:
-            requests:
-              cpu: 25m
-              memory: 256Mi
-            limits:
-              memory: 512Mi
-          securityContext:
-            runAsNonRoot: true
-            runAsUser: 65532
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: [ALL]
       containers:
         - name: service
           # CI sets the image it pushed, by digest
-          image: service
+          image: primary
           ports:
             - name: http
               containerPort: 8080
@@ -90,7 +61,7 @@ spec:
               cpu: 25m
               memory: 384Mi
             limits:
-              memory: 512Mi
+              memory: 384Mi
           readinessProbe:
             httpGet:
               path: /healthz

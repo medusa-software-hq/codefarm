@@ -12,8 +12,8 @@ import software.medusa.codefarm.backend.core.RunId
 import software.medusa.codefarm.backend.core.RunItem
 import software.medusa.codefarm.backend.core.ToolCallId
 import software.medusa.codefarm.backend.core.newUuid
-import software.medusa.codefarm.backend.service.JobClaim
-import software.medusa.codefarm.backend.service.RunService
+import software.medusa.codefarm.backend.domain.JobClaim
+import software.medusa.codefarm.backend.domain.RunService
 
 /** The tools of one run: what the model may call, and how each call is done. */
 interface AgentTools {

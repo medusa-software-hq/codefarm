@@ -7,5 +7,6 @@ namespace: codefarm-gen2-production
 
 resources:
   - service.yaml
+  - worker.yaml
   - frontend.yaml
   - route.yaml

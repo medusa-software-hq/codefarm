@@ -30,13 +30,15 @@ jobs:
     name: Check frontend
     uses: ./.github/workflows/check-frontend.yml
 
-  publish-service:
-    name: Publish the service
+  # Both backend images from one Gradle run, which compiles the shared modules once
+  publish-backend:
+    name: Publish the backend
     needs: check-backend
     runs-on: ubuntu-latest
 
     outputs:
-      digest: ${{ steps.push.outputs.digest }}
+      primary: ${{ steps.push.outputs.primary }}
+      worker: ${{ steps.push.outputs.worker }}
 
     steps:
       - uses: actions/checkout@v7.0.1
@@ -56,14 +58,17 @@ jobs:
 
       # Unchanged sources give the same image, whose layers are already there; the tag names the
       # commit, and tags are immutable
-      - name: Build and push the image
+      - name: Build and push the images
         id: push
         run: |
-          ./gradlew :backend:main-all:jib \
-            -Djib.to.image="$IMAGES/service:$GITHUB_SHA" -Djib.to.credHelper=gcloud
-          digest=$(cat backend/main-all/build/jib-image.digest)
-          echo "digest=$digest" >> "$GITHUB_OUTPUT"
-          echo "Pushed \`service@$digest\`" | tee -a "$GITHUB_STEP_SUMMARY"
+          ./gradlew --parallel :backend:main-primary:jib :backend:main-worker:jib \
+            -PprimaryImage="$IMAGES/primary:$GITHUB_SHA" -PworkerImage="$IMAGES/worker:$GITHUB_SHA" \
+            -Djib.to.credHelper=gcloud
+          for image in primary worker; do
+            digest=$(cat "backend/main-$image/build/jib-image.digest")
+            echo "$image=$digest" >> "$GITHUB_OUTPUT"
+            echo "Pushed \`$image@$digest\`" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
 
   publish-frontend:
     name: Publish the frontend
@@ -115,7 +120,7 @@ jobs:
 
   deploy:
     name: Deploy to production
-    needs: [publish-service, publish-frontend]
+    needs: [publish-backend, publish-frontend]
     runs-on: ubuntu-latest
 
     steps:
@@ -139,7 +144,8 @@ jobs:
       # than in it, which Kustomize would see as a cycle
       - name: Pin the images
         env:
-          SERVICE_DIGEST: ${{ needs.publish-service.outputs.digest }}
+          PRIMARY_DIGEST: ${{ needs.publish-backend.outputs.primary }}
+          WORKER_DIGEST: ${{ needs.publish-backend.outputs.worker }}
           FRONTEND_DIGEST: ${{ needs.publish-frontend.outputs.digest }}
         run: |
           mkdir release
@@ -149,19 +155,47 @@ jobs:
           resources:
             - ../deploy
           images:
-            - name: service
-              newName: $IMAGES/service
-              digest: $SERVICE_DIGEST
+            - name: primary
+              newName: $IMAGES/primary
+              digest: $PRIMARY_DIGEST
+            - name: worker
+              newName: $IMAGES/worker
+              digest: $WORKER_DIGEST
             - name: frontend
               newName: $IMAGES/frontend
               digest: $FRONTEND_DIGEST
           YAML
+          mkdir migration
+          cat > migration/kustomization.yaml <<YAML
+          apiVersion: kustomize.config.k8s.io/v1beta1
+          kind: Kustomization
+          resources:
+            - ../deploy/migrate
+          nameSuffix: -$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT
+          images:
+            - name: primary
+              newName: $IMAGES/primary
+              digest: $PRIMARY_DIGEST
+          YAML
+
+      # Before either Deployment rolls out, so that neither runs on a schema it doesn't know. It
+      # uses the database ConfigMap as last applied
+      - name: Migrate the database
+        run: |
+          job="job/migrate-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          kubectl apply --kustomize migration
+          if ! kubectl wait "$job" --namespace codefarm-gen2-production --timeout 300s \
+              --for=condition=Complete; then
+            kubectl logs "$job" --namespace codefarm-gen2-production || true
+            exit 1
+          fi
+          kubectl logs "$job" --namespace codefarm-gen2-production
 
       # Fails if a Deployment's new pods don't become ready, leaving the old ones serving
       - name: Apply
         run: |
           kubectl apply --kustomize release
-          for deployment in service frontend; do
+          for deployment in service worker frontend; do
             kubectl rollout status "deployment/$deployment" \
               --namespace codefarm-gen2-production --timeout 180s
           done

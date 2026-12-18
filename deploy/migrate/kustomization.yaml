@@ -1,0 +1,8 @@
+# The migration Job, kept out of deploy/ as each run makes a new one; CI pins its image and names it
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: codefarm-gen2-production
+
+resources:
+  - job.yaml
