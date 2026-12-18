@@ -23,6 +23,8 @@ The frontend's dev server stands in for the Gateway, forwarding `/api/*` to the 
 
 People call the API from programs with keys of their own, each acting as the person who made it: `Authorization: Bearer cf_…`, at the environment's `api.` host in place of its `app.` one, e.g. `https://api.staging.codefarm.internal.medusa.software/cycles`, where the paths are the frontend's without `/api`. IAP isn't on for that host, so it signs nobody in.
 
+The API is what its OpenAPI document, [`api.yaml`](backend/service/app/src/main/resources/openapi/api.yaml), says: the service's controllers implement interfaces Fabrikt generates from it, with the models they take and answer with, so changing the API starts with the document. The `api.` host's root names it, as `{"openapi_url": "https://api.…/openapi.yaml"}`, and serves it at that URL; both are open to anyone, while every other path takes a key. The keys' own API isn't in it, as programs can't call it.
+
 The service listens on two ports. On 8080, behind IAP, it tells callers by the headers IAP sets, and serves the keys' own API (`/impl/api/api-keys`), where people make, list and revoke them. On 8082, which the `api.` host routes to, it tells callers by their keys alone: it reads no header IAP sets, which anyone could set there, and doesn't serve the keys' own API, so a key can't make or revoke keys. Only a key's SHA-256 is kept, so a key is shown once, as it's made.
 
 ## How it works

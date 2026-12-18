@@ -20,7 +20,7 @@ import kotlin.test.assertTrue
 import kotlin.test.fail
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.TestInstance
-import software.medusa.codefarm.backend.service.Created
+import software.medusa.codefarm.backend.service.api.models.Created
 import software.medusa.codefarm.backend.storage.CycleSummary
 import software.medusa.codefarm.backend.storage.CycleView
 import software.medusa.codefarm.backend.storage.Repository

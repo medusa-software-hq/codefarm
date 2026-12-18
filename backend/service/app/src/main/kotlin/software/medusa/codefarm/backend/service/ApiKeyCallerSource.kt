@@ -4,6 +4,7 @@ import io.micronaut.http.HttpHeaders
 import io.micronaut.http.HttpRequest
 import io.micronaut.http.HttpResponse
 import io.micronaut.http.HttpStatus
+import software.medusa.codefarm.backend.service.api.models.ApiError
 import software.medusa.codefarm.backend.storage.ApiKeyStore
 
 private const val bearerPrefix = "Bearer "
