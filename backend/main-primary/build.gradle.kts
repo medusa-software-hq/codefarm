@@ -15,7 +15,7 @@ dependencies {
   implementation(project(":backend:web-api"))
 }
 
-application { mainClass = "software.medusa.codefarm.backend.main.primary.MainKt" }
+application { mainClass = "software.medusa.codefarm.backend.main_primary.MainKt" }
 
 jib {
   from {

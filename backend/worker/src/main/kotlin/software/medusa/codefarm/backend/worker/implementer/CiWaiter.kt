@@ -10,8 +10,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import software.medusa.codefarm.backend.core.CiState
 import software.medusa.codefarm.backend.core.CommitHash
 import software.medusa.codefarm.backend.core.RepositoryName
-import software.medusa.codefarm.backend.domain.CiReport
-import software.medusa.codefarm.backend.domain.CiService
+import software.medusa.codefarm.backend.domain_logic.CiReport
+import software.medusa.codefarm.backend.domain_logic.CiService
 import software.medusa.codefarm.backend.worker.github.CodeHost
 
 /**

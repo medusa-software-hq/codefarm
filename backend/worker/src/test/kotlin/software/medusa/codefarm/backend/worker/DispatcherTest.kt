@@ -21,10 +21,10 @@ import software.medusa.codefarm.backend.channel.InMemoryChannel
 import software.medusa.codefarm.backend.channel.InMemoryJobBell
 import software.medusa.codefarm.backend.core.RepositoryName
 import software.medusa.codefarm.backend.core.WorkJob
-import software.medusa.codefarm.backend.domain.CreateTaskOutcome
-import software.medusa.codefarm.backend.domain.JobClaim
-import software.medusa.codefarm.backend.domain.TaskForm
-import software.medusa.codefarm.backend.domain.createServices
+import software.medusa.codefarm.backend.domain_logic.CreateTaskOutcome
+import software.medusa.codefarm.backend.domain_logic.JobClaim
+import software.medusa.codefarm.backend.domain_logic.TaskForm
+import software.medusa.codefarm.backend.domain_logic.createServices
 import software.medusa.codefarm.backend.storage.TestDatabase
 
 class DispatcherTest {

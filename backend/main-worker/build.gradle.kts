@@ -15,7 +15,7 @@ dependencies {
   implementation(project(":backend:worker"))
 }
 
-application { mainClass = "software.medusa.codefarm.backend.main.worker.MainKt" }
+application { mainClass = "software.medusa.codefarm.backend.main_worker.MainKt" }
 
 jib {
   from {

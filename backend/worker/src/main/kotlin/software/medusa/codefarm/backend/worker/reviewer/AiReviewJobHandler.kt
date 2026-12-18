@@ -7,8 +7,8 @@ import kotlinx.serialization.json.booleanOrNull
 import software.medusa.codefarm.backend.core.Feedback
 import software.medusa.codefarm.backend.core.Verdict
 import software.medusa.codefarm.backend.core.WorkJob
-import software.medusa.codefarm.backend.domain.JobClaim
-import software.medusa.codefarm.backend.domain.WorkService
+import software.medusa.codefarm.backend.domain_logic.JobClaim
+import software.medusa.codefarm.backend.domain_logic.WorkService
 import software.medusa.codefarm.backend.worker.agent.AgentLoop
 import software.medusa.codefarm.backend.worker.github.CodeHost
 

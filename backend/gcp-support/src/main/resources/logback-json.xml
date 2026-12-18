@@ -1,7 +1,7 @@
 <!-- For Cloud Logging -->
 <configuration>
   <appender name="stdout" class="ch.qos.logback.core.ConsoleAppender">
-    <encoder class="software.medusa.codefarm.backend.gcpsupport.CloudLoggingEncoder">
+    <encoder class="software.medusa.codefarm.backend.gcp_support.CloudLoggingEncoder">
       <projectId>${GOOGLE_CLOUD_PROJECT:-}</projectId>
     </encoder>
   </appender>

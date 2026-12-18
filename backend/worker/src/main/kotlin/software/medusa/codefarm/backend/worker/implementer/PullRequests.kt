@@ -7,10 +7,10 @@ import kotlinx.coroutines.withContext
 import software.medusa.codefarm.backend.core.CommitHash
 import software.medusa.codefarm.backend.core.RepositoryName
 import software.medusa.codefarm.backend.core.RunItem
-import software.medusa.codefarm.backend.domain.AttemptContext
-import software.medusa.codefarm.backend.domain.JobClaim
-import software.medusa.codefarm.backend.domain.PullRequestContext
-import software.medusa.codefarm.backend.domain.WorkService
+import software.medusa.codefarm.backend.domain_logic.AttemptContext
+import software.medusa.codefarm.backend.domain_logic.JobClaim
+import software.medusa.codefarm.backend.domain_logic.PullRequestContext
+import software.medusa.codefarm.backend.domain_logic.WorkService
 import software.medusa.codefarm.backend.worker.github.CodeHost
 import software.medusa.codefarm.backend.worker.workspace.Workspace
 import software.medusa.codefarm.backend.worker.workspace.shellQuoted

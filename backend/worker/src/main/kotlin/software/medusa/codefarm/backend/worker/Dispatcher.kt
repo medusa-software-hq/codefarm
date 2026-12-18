@@ -21,8 +21,8 @@ import org.slf4j.LoggerFactory
 import org.slf4j.MDC
 import software.medusa.codefarm.backend.channel.JobBell
 import software.medusa.codefarm.backend.core.LeaseLostException
-import software.medusa.codefarm.backend.domain.JobClaim
-import software.medusa.codefarm.backend.domain.WorkService
+import software.medusa.codefarm.backend.domain_logic.JobClaim
+import software.medusa.codefarm.backend.domain_logic.WorkService
 
 /**
  * Does one claimed job. It calls services at its start and end, and makes external calls in

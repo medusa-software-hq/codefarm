@@ -1,7 +1,7 @@
 package software.medusa.codefarm.backend.worker.reviewer
 
 import software.medusa.codefarm.backend.core.RunItem
-import software.medusa.codefarm.backend.domain.AiReviewContext
+import software.medusa.codefarm.backend.domain_logic.AiReviewContext
 import software.medusa.codefarm.backend.worker.agent.ChatMessage
 import software.medusa.codefarm.backend.worker.agent.renderItems
 

@@ -34,7 +34,7 @@ import org.eclipse.jgit.transport.UsernamePasswordCredentialsProvider
 import software.medusa.codefarm.backend.core.CiState
 import software.medusa.codefarm.backend.core.CommitHash
 import software.medusa.codefarm.backend.core.RepositoryName
-import software.medusa.codefarm.backend.domain.CiReport
+import software.medusa.codefarm.backend.domain_logic.CiReport
 
 /** Reaching the code host failed, as it says; the agent is told why. */
 class CodeHostException(message: String, cause: Throwable? = null) : IOException(message, cause)

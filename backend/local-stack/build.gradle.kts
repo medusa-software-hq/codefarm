@@ -20,7 +20,7 @@ dependencies {
   testImplementation(libs.kotlin.test)
 }
 
-application { mainClass = "software.medusa.codefarm.backend.localstack.LocalMainKt" }
+application { mainClass = "software.medusa.codefarm.backend.local_stack.LocalMainKt" }
 
 tasks.register<JavaExec>("runLocal") {
   description = "Runs Codefarm locally on port 8080"
