@@ -11,7 +11,7 @@ import kotlin.time.Duration
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import software.medusa.codefarm.backend.core.TaskId
-import software.medusa.codefarm.backend.service.WorkspaceLink
+import software.medusa.codefarm.backend.domain_logic.WorkspaceLink
 
 /**
  * Workspaces as folders under [root] on this machine, for local runs and tests. Commands run as

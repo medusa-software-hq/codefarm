@@ -4,9 +4,9 @@ import java.nio.file.Files
 import kotlin.io.path.readBytes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import software.medusa.codefarm.backend.service.AttemptContext
-import software.medusa.codefarm.backend.service.JobClaim
-import software.medusa.codefarm.backend.service.WorkService
+import software.medusa.codefarm.backend.domain_logic.AttemptContext
+import software.medusa.codefarm.backend.domain_logic.JobClaim
+import software.medusa.codefarm.backend.domain_logic.WorkService
 import software.medusa.codefarm.backend.worker.github.CodeHost
 import software.medusa.codefarm.backend.worker.workspace.Workspace
 import software.medusa.codefarm.backend.worker.workspace.WorkspaceException

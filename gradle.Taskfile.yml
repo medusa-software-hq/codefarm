@@ -25,12 +25,12 @@ tasks:
       - ./gradlew ktfmtFormat
 
   images:
-    desc: Build the service's image into backend/main-all/build/jib-image.tar
+    desc: Build the primary and worker images into backend/main-*/build/jib-image.tar
     cmds:
-      - ./gradlew :backend:main-all:jibBuildTar
+      - ./gradlew --parallel :backend:main-primary:jibBuildTar :backend:main-worker:jibBuildTar
 
   runService:
-    desc: Run the service on port 8080
+    desc: Run the API and the worker together on port 8080
     interactive: true
     cmds:
-      - ./gradlew :backend:main-all:runLocal --console=plain
+      - ./gradlew :backend:local-stack:runLocal --console=plain

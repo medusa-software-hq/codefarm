@@ -1,8 +1,8 @@
 package software.medusa.codefarm.backend.worker.implementer
 
 import software.medusa.codefarm.backend.core.RunItem
-import software.medusa.codefarm.backend.service.AttemptContext
-import software.medusa.codefarm.backend.service.Rework
+import software.medusa.codefarm.backend.domain_logic.AttemptContext
+import software.medusa.codefarm.backend.domain_logic.Rework
 import software.medusa.codefarm.backend.worker.agent.ChatMessage
 import software.medusa.codefarm.backend.worker.agent.renderItems
 

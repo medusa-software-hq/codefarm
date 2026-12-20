@@ -1,0 +1,42 @@
+# Migrates the database, from the primary image, before the service and the worker roll out. CI
+# gives each run's Job a name of its own, as a Job can't be changed once made, and waits for it
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate
+spec:
+  backoffLimit: 0
+  # Kept for an hour, for its logs
+  ttlSecondsAfterFinished: 3600
+  template:
+    spec:
+      restartPolicy: Never
+      serviceAccountName: service
+      # Nodes that serve Workload Identity, which reading the database's password needs
+      nodeSelector:
+        iam.gke.io/gke-metadata-server-enabled: 'true'
+      containers:
+        - name: migrate
+          # CI sets the image it pushed, by digest
+          image: primary
+          args: [migrate]
+          env:
+            - name: GOOGLE_CLOUD_PROJECT
+              value: codefarm-gen2-p-1812c2
+            - name: CODEFARM_SECRETS_PROJECT
+              value: codefarm-gen2-p-1812c2
+          envFrom:
+            - configMapRef:
+                name: database
+          resources:
+            requests:
+              cpu: 25m
+              memory: 128Mi
+            limits:
+              memory: 384Mi
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]

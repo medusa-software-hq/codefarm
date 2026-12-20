@@ -3,9 +3,9 @@ package software.medusa.codefarm.backend.worker.publisher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import software.medusa.codefarm.backend.core.WorkJob
-import software.medusa.codefarm.backend.service.JobClaim
-import software.medusa.codefarm.backend.service.LaterWorkService
-import software.medusa.codefarm.backend.service.WorkService
+import software.medusa.codefarm.backend.domain_logic.JobClaim
+import software.medusa.codefarm.backend.domain_logic.LaterWorkService
+import software.medusa.codefarm.backend.domain_logic.WorkService
 import software.medusa.codefarm.backend.worker.github.CodeHost
 
 /**
