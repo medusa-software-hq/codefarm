@@ -1,6 +1,6 @@
 # Codefarm
 
-Codefarm's application code. Its infrastructure is in [codefarm-infra](https://github.com/medusa-software-hq/codefarm-infra).
+Codefarm's application code. This branch holds the first generation, which is no longer built or deployed; the second generation is on `trunk/gen2`, deployed with the infrastructure in [codefarm-gen2-infra](https://github.com/medusa-software-hq/codefarm-gen2-infra).
 
 Changes are proposed as pull requests and checked there.
 
