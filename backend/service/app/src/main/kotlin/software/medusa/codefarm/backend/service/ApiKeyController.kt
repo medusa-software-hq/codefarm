@@ -29,7 +29,7 @@ private const val maxNameLength = 100
  * The person's API keys, which programs call the API with, each acting as them. Served only behind
  * IAP, so a key can't make or revoke keys.
  */
-@Controller("/impl/api/api-keys")
+@Controller("$apiPath/api-keys")
 @Requires(property = manageApiKeysProperty, value = "true")
 @ExecuteOn(TaskExecutors.BLOCKING)
 class ApiKeyController(private val store: ApiKeyStore) {
@@ -39,19 +39,19 @@ class ApiKeyController(private val store: ApiKeyStore) {
   @Post
   fun create(request: HttpRequest<*>, @Body form: ApiKeyForm): HttpResponse<*> {
     val name = form.name.trim()
-    if (name.isEmpty()) return badRequest("Name the key")
-    if (name.length > maxNameLength) return badRequest("The name is too long")
+    if (name.isEmpty()) throw badRequest("Name the key")
+    if (name.length > maxNameLength) throw badRequest("The name is too long")
 
     val caller = checkNotNull(request.caller) { "CallerFilter lets no request through without one" }
 
     return when (val result = store.create(ApiKeyOwner(caller.subject, caller.email), name)) {
       is ApiKeyResult.Made -> HttpResponse.created(result.key)
-      is ApiKeyResult.Refused -> conflict(result.reason)
+      is ApiKeyResult.Refused -> throw conflict(result.reason)
     }
   }
 
   @Delete("/{id}")
   fun revoke(request: HttpRequest<*>, id: UUID): HttpResponse<*> =
       if (store.revoke(request.owner, id)) HttpResponse.noContent<Any>()
-      else HttpResponse.notFound(ApiError("There's no such key"))
+      else throw notFound("There's no such key")
 }

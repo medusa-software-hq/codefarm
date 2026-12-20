@@ -20,9 +20,11 @@ class TestService(callerSource: CallerSource) : AutoCloseable {
 
   val client: HttpClient = HttpClient.create(URI.create("http://localhost:${handle.port}").toURL())
 
-  /** A client of the API's port for programs, which take API keys. */
-  val apiClient: HttpClient =
-      HttpClient.create(URI.create("http://localhost:${checkNotNull(handle.apiPort)}").toURL())
+  /** The API's port for programs, which take API keys. */
+  val apiPort: Int = checkNotNull(handle.apiPort)
+
+  /** A client of the API's port for programs. */
+  val apiClient: HttpClient = HttpClient.create(URI.create("http://localhost:$apiPort").toURL())
 
   override fun close() {
     client.close()
