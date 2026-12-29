@@ -17,7 +17,7 @@ task frontend:dev
 
 ## How it works
 
-Codefarm is served at `https://app.codefarm-gen2.internal.medusa.software`, behind IAP, through the organization's shared Gateway. Paths under `/api/` go to the service; everything else goes to the frontend.
+Codefarm is served at `https://app.codefarm-gen2.internal.medusa-labs.top`, behind IAP, through the organization's shared Gateway. Paths under `/api/` go to the service; everything else goes to the frontend.
 
 The API is RPC, not REST: each method is a path of its own, like `/api/dumpCycle`, with no IDs in it, called with its arguments as a JSON body (an `XRequest`) and answering with JSON (an `XResponse`). Every method is called by `POST`. `QUERY` would suit the methods that only read (`summarize…`, `dump…`), but Google's load balancer doesn't pass it on. Errors are 4xx/5xx with `{"error": {"code": "…", "message": "…"}}`, where `code` is a stable string to switch on. Streams (`observe…`, `watch…`) are server-sent events over `POST`, read with fetch streaming; the load balancer keeps them open for up to an hour, and clients reconnect.
 
