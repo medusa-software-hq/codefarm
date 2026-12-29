@@ -14,7 +14,7 @@ import software.medusa.codefarm.backend.worker.workspace.Workspaces
 import software.medusa.codefarm.backend.worker.workspace.shellQuoted
 
 /** Who the agent's commits are by. */
-private const val commitEmail = "codefarm@medusa.software"
+private const val commitEmail = "codefarm@medusa-labs.top"
 
 /**
  * A task's workspace, as a run finds it: the live one, or a new generation, with the task's

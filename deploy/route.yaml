@@ -10,7 +10,7 @@ spec:
       namespace: gateway
       sectionName: https
   hostnames:
-    - app.codefarm-gen2.internal.medusa.software
+    - app.codefarm-gen2.internal.medusa-labs.top
   rules:
     - matches:
         - path:
