@@ -5,9 +5,9 @@ plugins {
 }
 
 // The backend in one process, for a developer's machine, with a fixed caller. It never runs in the
-// cluster, so it knows nothing of Google Cloud
+// cluster, so it leaves the API's gcp package alone
 dependencies {
-  implementation(project(":backend:web-api"))
+  implementation(project(":backend:api"))
   implementation(libs.logback.classic)
 }
 

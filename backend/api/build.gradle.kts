@@ -1,17 +1,26 @@
 plugins {
   alias(libs.plugins.kotlin.jvm)
+  alias(libs.plugins.kotlin.serialization)
   alias(libs.plugins.jib)
 
   application
 }
 
-// The primary image: the API
+// HTTP: who calls, requests and responses; and the primary image, which runs it on Google Cloud
 dependencies {
+  implementation(project(":backend:core"))
   implementation(project(":backend:gcp-support"))
-  implementation(project(":backend:web-api"))
+  api(libs.ktor.server.core)
+  implementation(libs.ktor.server.cio)
+  implementation(libs.ktor.server.content.negotiation)
+  implementation(libs.ktor.serialization.kotlinx.json)
+  implementation(libs.kotlinx.coroutines.slf4j)
+
+  testImplementation(libs.kotlin.test)
+  testImplementation(libs.ktor.server.test.host)
 }
 
-application { mainClass = "software.medusa.codefarm.backend.main_primary.MainKt" }
+application { mainClass = "software.medusa.codefarm.backend.api.gcp.MainKt" }
 
 jib {
   from {

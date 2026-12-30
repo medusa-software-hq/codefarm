@@ -59,9 +59,9 @@ jobs:
       - name: Build and push the image
         id: push
         run: |
-          ./gradlew :backend:main-primary:jib \
+          ./gradlew :backend:api:jib \
             -PprimaryImage="$IMAGES/primary:$GITHUB_SHA" -Djib.to.credHelper=gcloud
-          digest=$(cat backend/main-primary/build/jib-image.digest)
+          digest=$(cat backend/api/build/jib-image.digest)
           echo "primary=$digest" >> "$GITHUB_OUTPUT"
           echo "Pushed \`primary@$digest\`" | tee -a "$GITHUB_STEP_SUMMARY"
 
