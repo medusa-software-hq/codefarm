@@ -158,8 +158,8 @@ jobs:
           YAML
 
       # Deletes what deploy/ no longer declares: objects of these kinds with its label that this
-      # apply doesn't name, so a renamed Deployment doesn't keep running. Fails if a Deployment's new pods don't become ready,
-      # leaving the old ones serving
+      # apply doesn't name, so a renamed Deployment doesn't keep running. Fails if a
+      # Deployment's new pods don't become ready, leaving the old ones serving
       - name: Apply
         run: |
           kinds=(
