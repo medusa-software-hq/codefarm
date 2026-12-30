@@ -1,0 +1,18 @@
+# What runs in gen3's namespace, which codefarm-gen3-infra's foundation made and lets the deployer
+# edit; CI pins the images by digest and applies it
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: codefarm-gen3-production
+
+# Marks what CI applies, so the deploy can delete what was dropped or renamed here: whatever has
+# this label but is no longer declared. Not in selectors, which can't change on a Deployment
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: codefarm-gen3
+    includeSelectors: false
+
+resources:
+  - service.yaml
+  - frontend.yaml
+  - route.yaml
