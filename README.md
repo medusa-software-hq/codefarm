@@ -17,13 +17,13 @@ task frontend:dev
 
 ## How it works
 
-Codefarm is served at `https://app.codefarm-gen3.internal.medusa-labs.top`, behind IAP, through the organization's shared Gateway. Paths under `/api/` go to the service; everything else goes to the frontend.
+Codefarm is served at `https://app.codefarm-gen3.internal.medusa-labs.top`, behind IAP, through the organization's shared Gateway. Paths under `/api/` go to the API; everything else goes to the frontend.
 
 The API is RPC, not REST: each method is a path of its own, like `/api/sayHello`, with no IDs in it, called with its arguments as a JSON body (an `XRequest`) and answering with JSON (an `XResponse`). Every method is called by `POST`. `QUERY` would suit the methods that only read, but Google's load balancer doesn't pass it on. Errors are 4xx/5xx with `{"error": {"code": "…", "message": "…"}}`, where `code` is a stable string to switch on.
 
-IAP signs people in, and the service tells them by the email IAP names.
+IAP signs people in, and the API tells them by the email IAP names.
 
-- The **service** (`backend/api`, image `primary`) answers the API. Its image is built with Jib.
+- The **API** (`backend/api`) runs from an image built with Jib.
 - The **frontend** (`frontend`) is a React app built with Vite, served by nginx from an image of its own.
 
 ## Deployment
@@ -36,5 +36,5 @@ A folder under `backend` is either a module, with `src`, or a group of modules, 
 
 - `core`: words every module may use, with no layer's shape, like the log context's keys.
 - `gcp-support`: what production entry points need on Google Cloud: logs as Cloud Logging reads them.
-- `api`: HTTP for the frontend on Ktor: the caller, requests and responses, started explicitly by its starter. Its `gcp` package is the primary image's entry point, which `local-stack` leaves alone.
+- `api`: HTTP for the frontend on Ktor: the caller, requests and responses, started explicitly by its starter. Its `gcp` package is its image's entry point, which `local-stack` leaves alone.
 - `local-stack`: the backend in one process, for a developer's machine.

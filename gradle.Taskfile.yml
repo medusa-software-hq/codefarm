@@ -25,7 +25,7 @@ tasks:
       - ./gradlew ktfmtFormat
 
   images:
-    desc: Build the primary image into backend/api/build/jib-image.tar
+    desc: Build the API image into backend/api/build/jib-image.tar
     cmds:
       - ./gradlew :backend:api:jibBuildTar
 

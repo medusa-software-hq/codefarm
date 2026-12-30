@@ -1,23 +1,23 @@
-# The service, which answers the API, from the primary image Jib builds
+# The API, from the image Jib builds
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: service
+  name: api
 spec:
   replicas: 1
   selector:
     matchLabels:
-      app: service
+      app: api
   template:
     metadata:
       labels:
-        app: service
+        app: api
     spec:
       automountServiceAccountToken: false
       containers:
-        - name: service
+        - name: api
           # CI sets the image it pushed, by digest
-          image: primary
+          image: api
           ports:
             - name: http
               containerPort: 8080
@@ -45,10 +45,10 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: service
+  name: api
 spec:
   selector:
-    app: service
+    app: api
   ports:
     - name: http
       port: 80
