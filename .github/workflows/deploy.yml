@@ -17,8 +17,8 @@ env:
   NO_COLOR: 1
   # The organization's pool, which trusts the deployer on trunk/gen3
   ROOT_POOL_PROVIDER: projects/626887270411/locations/global/workloadIdentityPools/github/providers/github-actions
-  DEPLOYER: deployer@TODO-production-project.iam.gserviceaccount.com
-  IMAGES: europe-central2-docker.pkg.dev/TODO-base-project/images
+  DEPLOYER: deployer@codefarm-gen3-p-bcb62e.iam.gserviceaccount.com
+  IMAGES: europe-central2-docker.pkg.dev/codefarm-gen3-x-e74b8e/images
 
 jobs:
   # The pull requests' checks, so nothing untested is deployed
