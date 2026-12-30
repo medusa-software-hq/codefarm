@@ -1,4 +1,4 @@
-package software.medusa.codefarm.backend.web_api
+package software.medusa.codefarm.backend.api
 
 import io.ktor.client.request.get
 import io.ktor.client.request.header

@@ -3,8 +3,7 @@ plugins {
   alias(libs.plugins.kotlin.serialization)
 }
 
-// What the production entry point needs to run on Google Cloud: logs Cloud Logging reads. Only it
-// depends on this, so nothing else knows where it runs
+// What production entry points need to run on Google Cloud: logs Cloud Logging reads
 dependencies {
   implementation(project(":backend:core"))
   implementation(libs.kotlinx.serialization.json)

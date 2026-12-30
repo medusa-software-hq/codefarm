@@ -1,4 +1,4 @@
-package software.medusa.codefarm.backend.web_api
+package software.medusa.codefarm.backend.api
 
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode

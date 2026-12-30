@@ -25,9 +25,9 @@ tasks:
       - ./gradlew ktfmtFormat
 
   images:
-    desc: Build the primary image into backend/main-primary/build/jib-image.tar
+    desc: Build the primary image into backend/api/build/jib-image.tar
     cmds:
-      - ./gradlew :backend:main-primary:jibBuildTar
+      - ./gradlew :backend:api:jibBuildTar
 
   runService:
     desc: Run the service on port 8080

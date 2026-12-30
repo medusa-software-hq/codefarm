@@ -23,7 +23,7 @@ The API is RPC, not REST: each method is a path of its own, like `/api/sayHello`
 
 IAP signs people in, and the service tells them by the email IAP names.
 
-- The **service** (`backend/main-primary`, image `primary`) answers the API. Its image is built with Jib.
+- The **service** (`backend/api`, image `primary`) answers the API. Its image is built with Jib.
 - The **frontend** (`frontend`) is a React app built with Vite, served by nginx from an image of its own.
 
 ## Deployment
@@ -35,7 +35,6 @@ Each push to `trunk/gen3` is checked, then deployed by [the Deploy workflow](.gi
 A folder under `backend` is either a module, with `src`, or a group of modules, never both.
 
 - `core`: words every module may use, with no layer's shape, like the log context's keys.
-- `gcp-support`: what the production entry point needs on Google Cloud: logs as Cloud Logging reads them. Only `main-primary` depends on it.
-- `web-api`: HTTP for the frontend on Ktor: the caller, requests and responses, started explicitly by its starter.
-- `main-primary`: the primary image's entry point.
+- `gcp-support`: what production entry points need on Google Cloud: logs as Cloud Logging reads them.
+- `api`: HTTP for the frontend on Ktor: the caller, requests and responses, started explicitly by its starter. Its `gcp` package is the primary image's entry point, which `local-stack` leaves alone.
 - `local-stack`: the backend in one process, for a developer's machine.
