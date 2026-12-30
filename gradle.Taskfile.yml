@@ -1,0 +1,36 @@
+version: '3'
+
+# noinspection YAMLSchemaValidation
+.kotlinSources: &kotlinSources
+  - '**/*.kt'
+  - '**/*.kts'
+
+tasks:
+  build:
+    desc: Build and check every JVM module
+    sources: *kotlinSources
+    cmds:
+      - ./gradlew build
+
+  checkFormatting:
+    desc: Check Kotlin formatting across every module
+    sources: *kotlinSources
+    cmds:
+      - ./gradlew ktfmtCheck
+
+  fixFormatting:
+    desc: Fix Kotlin formatting across every module
+    sources: *kotlinSources
+    cmds:
+      - ./gradlew ktfmtFormat
+
+  images:
+    desc: Build the primary image into backend/main-primary/build/jib-image.tar
+    cmds:
+      - ./gradlew :backend:main-primary:jibBuildTar
+
+  runService:
+    desc: Run the service on port 8080
+    interactive: true
+    cmds:
+      - ./gradlew :backend:local-stack:runLocal --console=plain

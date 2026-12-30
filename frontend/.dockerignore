@@ -1,0 +1,4 @@
+# Only the built files and the server's configuration go into the image
+*
+!dist/
+!nginx.conf
