@@ -10,7 +10,7 @@ include(
     ":backend:core",
     // What production entry points need on Google Cloud: logs Cloud Logging reads
     ":backend:gcp-support",
-    // The API and the primary image, which runs it on Google Cloud
+    // The API and its image, which runs it on Google Cloud
     ":backend:api",
     // The backend in one process, for a developer's machine
     ":backend:local-stack",

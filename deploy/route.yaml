@@ -1,4 +1,4 @@
-# Routes gen3's hostname through the shared Gateway: the API, under /api/, to the service, and
+# Routes gen3's hostname through the shared Gateway: /api/ to the API, and
 # everything else to the frontend; IAP signs people in before either
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
@@ -17,7 +17,7 @@ spec:
             type: PathPrefix
             value: /api/
       backendRefs:
-        - name: service
+        - name: api
           port: 80
     - backendRefs:
         - name: frontend
@@ -28,7 +28,7 @@ spec:
 apiVersion: networking.gke.io/v1
 kind: GCPBackendPolicy
 metadata:
-  name: service-iap
+  name: api-iap
 spec:
   default:
     iap:
@@ -36,13 +36,13 @@ spec:
   targetRef:
     group: ''
     kind: Service
-    name: service
+    name: api
 ---
 # The load balancer's own check, which needs an answer of 200
 apiVersion: networking.gke.io/v1
 kind: HealthCheckPolicy
 metadata:
-  name: service-health-check
+  name: api-health-check
 spec:
   default:
     config:
@@ -52,7 +52,7 @@ spec:
   targetRef:
     group: ''
     kind: Service
-    name: service
+    name: api
 ---
 # With no client of its own, IAP uses a Google-managed one, which lets in only the organization's
 # members

@@ -6,7 +6,7 @@ plugins {
   application
 }
 
-// HTTP: who calls, requests and responses; and the primary image, which runs it on Google Cloud
+// HTTP: who calls, requests and responses; and its image, which runs it on Google Cloud
 dependencies {
   implementation(project(":backend:core"))
   implementation(project(":backend:gcp-support"))
@@ -28,8 +28,8 @@ jib {
     image =
         "eclipse-temurin:25-jre@sha256:fcd7fd7b387f94bb2ac461478a7436ad8e349924c374ea8313919624dceae636"
   }
-  // Its name locally; publishing names where it goes, with -PprimaryImage
-  to { image = providers.gradleProperty("primaryImage").getOrElse("primary") }
+  // Its name locally; publishing names where it goes, with -PapiImage
+  to { image = providers.gradleProperty("apiImage").getOrElse("api") }
   container {
     mainClass = application.mainClass.get()
     ports = listOf("8080")

@@ -36,7 +36,7 @@ jobs:
     runs-on: ubuntu-latest
 
     outputs:
-      primary: ${{ steps.push.outputs.primary }}
+      api: ${{ steps.push.outputs.api }}
 
     steps:
       - uses: actions/checkout@v7.0.1
@@ -60,10 +60,10 @@ jobs:
         id: push
         run: |
           ./gradlew :backend:api:jib \
-            -PprimaryImage="$IMAGES/primary:$GITHUB_SHA" -Djib.to.credHelper=gcloud
+            -PapiImage="$IMAGES/api:$GITHUB_SHA" -Djib.to.credHelper=gcloud
           digest=$(cat backend/api/build/jib-image.digest)
-          echo "primary=$digest" >> "$GITHUB_OUTPUT"
-          echo "Pushed \`primary@$digest\`" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "api=$digest" >> "$GITHUB_OUTPUT"
+          echo "Pushed \`api@$digest\`" | tee -a "$GITHUB_STEP_SUMMARY"
 
   publish-frontend:
     name: Publish the frontend
@@ -139,7 +139,7 @@ jobs:
       # than in it, which Kustomize would see as a cycle
       - name: Pin the images
         env:
-          PRIMARY_DIGEST: ${{ needs.publish-backend.outputs.primary }}
+          API_DIGEST: ${{ needs.publish-backend.outputs.api }}
           FRONTEND_DIGEST: ${{ needs.publish-frontend.outputs.digest }}
         run: |
           mkdir release
@@ -149,9 +149,9 @@ jobs:
           resources:
             - ../deploy
           images:
-            - name: primary
-              newName: $IMAGES/primary
-              digest: $PRIMARY_DIGEST
+            - name: api
+              newName: $IMAGES/api
+              digest: $API_DIGEST
             - name: frontend
               newName: $IMAGES/frontend
               digest: $FRONTEND_DIGEST
@@ -175,7 +175,7 @@ jobs:
           for kind in "${kinds[@]}"; do allowlist+=(--prune-allowlist "$kind"); done
           kubectl apply --kustomize release --prune \
             --selector app.kubernetes.io/part-of=codefarm-gen3 "${allowlist[@]}"
-          for deployment in service frontend; do
+          for deployment in api frontend; do
             kubectl rollout status "deployment/$deployment" \
               --namespace codefarm-gen3-production --timeout 180s
           done
