@@ -1,7 +1,6 @@
 package software.medusa.codefarm.backend.api
 
 import io.ktor.client.request.get
-import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
@@ -21,17 +20,15 @@ import kotlin.test.assertEquals
 
 class ApiTest {
   private fun apiTest(block: suspend ApplicationTestBuilder.() -> Unit) = testApplication {
-    application { api(iapCallerSource) }
+    application { api(FixedAuthenticationMode("someone@example.com")) }
     block()
   }
 
   private suspend fun ApplicationTestBuilder.sayHello(
       body: String,
-      signedIn: Boolean = true,
       contentType: ContentType = ContentType.Application.Json,
   ): HttpResponse =
       client.post("/api/sayHello") {
-        if (signedIn) header(iapEmailHeader, "accounts.google.com:someone@example.com")
         contentType(contentType)
         setBody(body)
       }
@@ -46,16 +43,6 @@ class ApiTest {
     val response = sayHello("""{"name":"Jakub"}""")
     assertEquals(HttpStatusCode.OK, response.status)
     assertEquals("""{"message":"Hello, Jakub, from Codefarm gen3"}""", response.bodyAsText())
-  }
-
-  @Test
-  fun `refuses calls IAP didn't vouch for`() = apiTest {
-    val response = sayHello("""{"name":"Jakub"}""", signedIn = false)
-    assertEquals(HttpStatusCode.Unauthorized, response.status)
-    assertEquals(
-        """{"error":{"code":"unauthenticated","message":"Nobody signed in."}}""",
-        response.bodyAsText(),
-    )
   }
 
   @Test

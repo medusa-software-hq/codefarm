@@ -135,10 +135,27 @@ jobs:
           cluster_name: platform
           use_dns_based_endpoint: true
 
+      # What IAP's tokens for the API name as their audience. GKE makes the API's backend service
+      # and names it `gkegw1-<cluster>-<namespace>-<service>-<port>-<hash>`
+      - name: Look up the API's IAP audience
+        id: iap
+        env:
+          PLATFORM_PROJECT: ms-platform-218efaf6
+        run: |
+          number=$(gcloud projects describe "$PLATFORM_PROJECT" --format='value(projectNumber)')
+          ids=$(gcloud compute backend-services list --project "$PLATFORM_PROJECT" --global \
+            --filter='name ~ ^gkegw1-[^-]+-codefarm-gen3-production-api-80-' --format='value(id)')
+          if ! [[ $number =~ ^[0-9]+$ && $ids =~ ^[0-9]+$ ]]; then
+            echo "::error::Expected one backend service for the API, got: '$ids'"
+            exit 1
+          fi
+          echo "audience=/projects/$number/global/backendServices/$ids" >> "$GITHUB_OUTPUT"
+
       # The manifests, with the images just pushed, by digest, in an overlay beside deploy/ rather
       # than in it, which Kustomize would see as a cycle
-      - name: Pin the images
+      - name: Pin the images and set the audience
         env:
+          IAP_AUDIENCE: ${{ steps.iap.outputs.audience }}
           API_DIGEST: ${{ needs.publish-backend.outputs.api }}
           FRONTEND_DIGEST: ${{ needs.publish-frontend.outputs.digest }}
         run: |
@@ -155,6 +172,21 @@ jobs:
             - name: frontend
               newName: $IMAGES/frontend
               digest: $FRONTEND_DIGEST
+          patches:
+            - patch: |
+                apiVersion: apps/v1
+                kind: Deployment
+                metadata:
+                  name: api
+                  namespace: codefarm-gen3-production
+                spec:
+                  template:
+                    spec:
+                      containers:
+                        - name: api
+                          env:
+                            - name: CODEFARM_IAP_AUDIENCE
+                              value: $IAP_AUDIENCE
           YAML
 
       # Deletes what deploy/ no longer declares: objects of these kinds with its label that this

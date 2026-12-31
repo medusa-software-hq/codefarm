@@ -4,8 +4,9 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
-import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.application.install
+import io.ktor.server.auth.Authentication
+import io.ktor.server.auth.authenticate
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
@@ -14,9 +15,6 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.slf4j.MDCContext
-import kotlinx.coroutines.withContext
-import software.medusa.codefarm.backend.core.callerEmailKey
 
 /** The API, running; closing it stops it. */
 interface ApiHandle : AutoCloseable {
@@ -25,23 +23,21 @@ interface ApiHandle : AutoCloseable {
 }
 
 /** The API's routes: `/healthz` for the load balancer, and every method under `/api/`. */
-fun Application.api(callers: CallerSource) {
+fun Application.api(authenticationMode: AuthenticationMode) {
   install(ContentNegotiation) { json(apiJson) }
 
-  // Names each request's caller in the logs written while handling it
-  intercept(ApplicationCallPipeline.Monitoring) {
-    val logContext = buildMap { callers.emailOf(context)?.let { put(callerEmailKey, it) } }
-    withContext(MDCContext(logContext)) { proceed() }
-  }
+  install(Authentication) { with(authenticationMode) { setup() } }
 
   routing {
     // What the load balancer's health checks and Kubernetes' probes ask; open to anyone
     get("/healthz") { call.respondText("ok", ContentType.Text.Plain, HttpStatusCode.OK) }
 
-    route("/api") {
-      install(Authentication) { this.callers = callers }
+    authenticate {
+      route("/api") {
+        install(UserLogContext)
 
-      helloMethods()
+        helloMethods()
+      }
     }
   }
 }
@@ -49,8 +45,8 @@ fun Application.api(callers: CallerSource) {
 /** API starter. */
 data object ApiStarter {
   /** Starts the API on [port] (0 for any free one). */
-  fun start(port: Int, callers: CallerSource): ApiHandle {
-    val server = embeddedServer(CIO, port = port) { api(callers) }.start(wait = false)
+  fun start(port: Int, authenticationMode: AuthenticationMode): ApiHandle {
+    val server = embeddedServer(CIO, port = port) { api(authenticationMode) }.start(wait = false)
     val boundPort = runBlocking { server.engine.resolvedConnectors().first().port }
 
     return object : ApiHandle {

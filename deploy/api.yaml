@@ -21,6 +21,10 @@ spec:
           ports:
             - name: http
               containerPort: 8080
+          env:
+            # The backend service IAP guards; CI looks it up
+            - name: CODEFARM_IAP_AUDIENCE
+              value: ''
           resources:
             requests:
               cpu: 25m

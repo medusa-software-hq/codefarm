@@ -6,11 +6,13 @@ plugins {
   application
 }
 
-// HTTP: who calls, requests and responses; and its image, which runs it on Google Cloud
+// HTTP: who the user is, requests and responses; and its image, which runs it on Google Cloud
 dependencies {
   implementation(project(":backend:core"))
   implementation(project(":backend:gcp-support"))
   api(libs.ktor.server.core)
+  implementation(libs.ktor.server.auth)
+  implementation(libs.ktor.server.auth.jwt)
   implementation(libs.ktor.server.cio)
   implementation(libs.ktor.server.content.negotiation)
   implementation(libs.ktor.serialization.kotlinx.json)
