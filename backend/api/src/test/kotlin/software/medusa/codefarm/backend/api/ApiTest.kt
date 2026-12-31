@@ -9,6 +9,10 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
+import io.ktor.serialization.kotlinx.json.json
+import io.ktor.server.application.install
+import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.server.routing.routing
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import kotlin.test.Test
@@ -24,10 +28,11 @@ class ApiTest {
   private suspend fun ApplicationTestBuilder.sayHello(
       body: String,
       signedIn: Boolean = true,
+      contentType: ContentType = ContentType.Application.Json,
   ): HttpResponse =
       client.post("/api/sayHello") {
         if (signedIn) header(iapEmailHeader, "accounts.google.com:someone@example.com")
-        contentType(ContentType.Application.Json)
+        contentType(contentType)
         setBody(body)
       }
 
@@ -54,9 +59,38 @@ class ApiTest {
   }
 
   @Test
-  fun `refuses requests of another shape`() = apiTest {
-    val response = sayHello("{}")
-    assertEquals(HttpStatusCode.BadRequest, response.status)
-    assertContains(response.bodyAsText(), "invalid_request")
+  fun `refuses requests that aren't JSON of the method's shape`() = apiTest {
+    for (body in listOf("{}", "{oops", "", "null")) {
+      val response = sayHello(body)
+      assertEquals(HttpStatusCode.BadRequest, response.status, body)
+      assertEquals(
+          """{"error":{"code":"invalid_request","message":"The body isn't JSON of the shape this method takes."}}""",
+          response.bodyAsText(),
+          body,
+      )
+    }
+  }
+
+  @Test
+  fun `refuses requests of another content type`() = apiTest {
+    val response = sayHello("""{"name":"Jakub"}""", contentType = ContentType.Text.CSV)
+    assertEquals(HttpStatusCode.UnsupportedMediaType, response.status)
+    assertContains(response.bodyAsText(), "unsupported_media_type")
+  }
+
+  private class NotSerializable
+
+  @Test
+  fun `doesn't blame the caller for a request class that can't be read`() = testApplication {
+    application {
+      install(ContentNegotiation) { json(apiJson) }
+      routing { rpc<NotSerializable, SayHelloResponse>("broken") { SayHelloResponse("") } }
+    }
+    val response =
+        client.post("/broken") {
+          contentType(ContentType.Application.Json)
+          setBody("{}")
+        }
+    assertEquals(HttpStatusCode.InternalServerError, response.status)
   }
 }
