@@ -20,17 +20,22 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.awaitCancellation
 
 private const val timeoutSeconds = 10L
 
 /** The least of Pub/Sub that shows how the client uses it: one topic, with one subscription. */
 private class FakePubSub {
+  /** How many more times it refuses to let anyone subscribe. */
+  val refusalCount = AtomicInteger()
+
   val acknowledgedMessages = LinkedBlockingQueue<String>()
 
   /** By their acknowledgement IDs, which are their indexes. */
@@ -71,10 +76,10 @@ private class FakePubSub {
             object : StreamObserver<StreamingPullRequest> {
               override fun onNext(request: StreamingPullRequest) {
                 if (request.subscription.isEmpty()) return
-                if (request.subscription.endsWith("/subscriptions/subscription")) {
-                  stream.complete(response)
+                if (refusalCount.getAndDecrement() > 0) {
+                  response.onError(Status.PERMISSION_DENIED.asRuntimeException())
                 } else {
-                  response.onError(Status.NOT_FOUND.asRuntimeException())
+                  stream.complete(response)
                 }
               }
 
@@ -118,7 +123,8 @@ class PubSubClientTest {
           .build()
           .start()
 
-  private val pubSubClient = PubSubClient("project", emulatorAddress = "localhost:${server.port}")
+  private val pubSubClient =
+      PubSubClient("project", "localhost:${server.port}", resubscriptionDelay = 100.milliseconds)
 
   @AfterTest
   fun stop() {
@@ -133,7 +139,7 @@ class PubSubClientTest {
   fun `acknowledges messages once they're handled`() {
     val handledMessages = LinkedBlockingQueue<String>()
     pubSubClient
-        .subscribe("subscription", onFailure = { throw it }) { handledMessages += it }
+        .subscribe("subscription") { handledMessages += it }
         .use {
           pubSubClient.publish("topic", "Hello")
           assertEquals("Hello", handledMessages.await())
@@ -145,7 +151,7 @@ class PubSubClientTest {
   fun `gets a message again if handling it failed`() {
     val handledMessages = LinkedBlockingQueue<String>()
     pubSubClient
-        .subscribe("subscription", onFailure = { throw it }) { message ->
+        .subscribe("subscription") { message ->
           handledMessages += message
           check(handledMessages.size > 1) { "Fails at first" }
         }
@@ -160,7 +166,7 @@ class PubSubClientTest {
   fun `cancels handling when it's closed, without acknowledging`() {
     val handledMessages = LinkedBlockingQueue<String>()
     val subscription =
-        pubSubClient.subscribe("subscription", onFailure = { throw it }) { message ->
+        pubSubClient.subscribe("subscription") { message ->
           handledMessages += message
           awaitCancellation()
         }
@@ -172,12 +178,18 @@ class PubSubClientTest {
   }
 
   @Test
-  fun `tells when it can't go on or publish`() {
-    val failures = LinkedBlockingQueue<Throwable>()
+  fun `keeps subscribing until it's let to`() {
+    fakePubSub.refusalCount.set(3)
     pubSubClient
-        .subscribe("missing", onFailure = { failures += it }) {}
-        .use { checkNotNull(failures.await()) { "It didn't tell." } }
+        .subscribe("subscription") {}
+        .use {
+          pubSubClient.publish("topic", "Hello")
+          assertEquals("Hello", fakePubSub.acknowledgedMessages.await())
+        }
+  }
 
+  @Test
+  fun `tells when it can't publish`() {
     assertFailsWith<PubSubException> { pubSubClient.publish("missing", "Hello") }
   }
 }

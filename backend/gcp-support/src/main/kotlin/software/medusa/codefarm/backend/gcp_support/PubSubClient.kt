@@ -20,7 +20,15 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.slf4j.LoggerFactory
 
@@ -35,8 +43,11 @@ class PubSubException(message: String, cause: Throwable) : Exception(message, ca
  * Messages are text. With [emulatorAddress], like `localhost:8085`, they're an emulator's instead,
  * which has no accounts.
  */
-class PubSubClient(private val projectId: String, private val emulatorAddress: String? = null) :
-    AutoCloseable {
+class PubSubClient(
+    private val projectId: String,
+    private val emulatorAddress: String? = null,
+    private val resubscriptionDelay: Duration = 10.seconds,
+) : AutoCloseable {
   private val publishersByTopicName = ConcurrentHashMap<String, Publisher>()
 
   /** Returns once Pub/Sub has [message]; throws [PubSubException] if it doesn't take it. */
@@ -60,14 +71,33 @@ class PubSubClient(private val projectId: String, private val emulatorAddress: S
    * cancels the [handle] that's running. A message is acknowledged once [handle] returns; if it
    * throws, Pub/Sub delivers it again.
    *
-   * It copes with interruptions. If it can't go on, like when the subscription is gone, it calls
-   * [onFailure].
+   * It never gives up. Google's library reconnects by itself while Pub/Sub is unreachable, but
+   * stops for good at what it takes for a mistake, like a missing subscription or permission. As
+   * those get fixed too, this logs the error and subscribes anew after [resubscriptionDelay].
    */
-  fun subscribe(
+  fun subscribe(subscriptionName: String, handle: suspend (String) -> Unit): AutoCloseable {
+    val subscribing =
+        CoroutineScope(Dispatchers.IO).launch {
+          while (true) {
+            val failure = receiveUntilFailure(subscriptionName, handle)
+            logger.error(
+                "Stopped receiving from {}; subscribing again in {}",
+                subscriptionName,
+                resubscriptionDelay,
+                failure,
+            )
+            delay(resubscriptionDelay)
+          }
+        }
+    return AutoCloseable { runBlocking { subscribing.cancelAndJoin() } }
+  }
+
+  /** Receives messages until Google's library gives up, and gives the reason. */
+  private suspend fun receiveUntilFailure(
       subscriptionName: String,
-      onFailure: (Throwable) -> Unit,
       handle: suspend (String) -> Unit,
-  ): AutoCloseable {
+  ): Throwable {
+    val failure = CompletableDeferred<Throwable>()
     val handling = SupervisorJob()
     val subscriber =
         buildSubscriber(subscriptionName) { message, reply ->
@@ -77,25 +107,31 @@ class PubSubClient(private val projectId: String, private val emulatorAddress: S
         }
     subscriber.addListener(
         object : ApiService.Listener() {
-          override fun failed(from: ApiService.State, failure: Throwable) {
-            logger.error("Stopped receiving from {}", subscriptionName, failure)
-            onFailure(failure)
+          override fun failed(from: ApiService.State, cause: Throwable) {
+            failure.complete(cause)
           }
         },
         MoreExecutors.directExecutor(),
     )
     subscriber.startAsync()
 
-    return AutoCloseable {
+    try {
+      return failure.await()
+    } finally {
       subscriber.stopAsync()
       handling.cancel()
-      try {
-        subscriber.awaitTerminated(stopTimeoutSeconds, TimeUnit.SECONDS)
-      } catch (e: TimeoutException) {
-        logger.warn("Receiving from {} didn't stop in time", subscriptionName, e)
-      } catch (e: IllegalStateException) {
-        logger.warn("Receiving from {} had failed before it was stopped", subscriptionName, e)
-      }
+      // One that failed has stopped already
+      if (!failure.isCompleted) awaitStop(subscriber, subscriptionName)
+    }
+  }
+
+  private fun awaitStop(subscriber: Subscriber, subscriptionName: String) {
+    try {
+      subscriber.awaitTerminated(stopTimeoutSeconds, TimeUnit.SECONDS)
+    } catch (e: TimeoutException) {
+      logger.warn("Receiving from {} didn't stop in time", subscriptionName, e)
+    } catch (e: IllegalStateException) {
+      logger.warn("Receiving from {} failed as it was stopped", subscriptionName, e)
     }
   }
 

@@ -28,13 +28,10 @@ class PubSubJobPublisher(private val pubSubClient: PubSubClient) : MessagePublis
   }
 }
 
-/** The jobs from Pub/Sub, for all workers to share; [onFailure] is called if they stop coming. */
-class PubSubJobSubscription(
-    private val pubSubClient: PubSubClient,
-    private val onFailure: (Throwable) -> Unit,
-) : MessageSubscription<Job> {
+/** The jobs from Pub/Sub, for all workers to share. */
+class PubSubJobSubscription(private val pubSubClient: PubSubClient) : MessageSubscription<Job> {
   override fun receive(handle: suspend (Job) -> Unit): AutoCloseable =
-      pubSubClient.subscribe(jobSubscriptionName, onFailure) { message ->
+      pubSubClient.subscribe(jobSubscriptionName) { message ->
         val job = decodeJob(message)
         if (job != null) {
           handle(job)
@@ -50,17 +47,12 @@ class PubSubJobSubscription(
 }
 
 /**
- * The requests to reconcile from Pub/Sub, whatever their messages say, for all workers to share;
- * [onFailure] is called if they stop coming.
+ * The requests to reconcile from Pub/Sub, whatever their messages say, for all workers to share.
  */
-class PubSubReconciliationSubscription(
-    private val pubSubClient: PubSubClient,
-    private val onFailure: (Throwable) -> Unit,
-) : MessageSubscription<ReconciliationRequest> {
+class PubSubReconciliationSubscription(private val pubSubClient: PubSubClient) :
+    MessageSubscription<ReconciliationRequest> {
   override fun receive(handle: suspend (ReconciliationRequest) -> Unit): AutoCloseable =
-      pubSubClient.subscribe(reconciliationSubscriptionName, onFailure) {
-        handle(ReconciliationRequest)
-      }
+      pubSubClient.subscribe(reconciliationSubscriptionName) { handle(ReconciliationRequest) }
 }
 
 internal fun encodeJob(job: Job): String = Json.encodeToString<Job>(job)
