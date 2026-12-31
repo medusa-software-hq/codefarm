@@ -20,7 +20,10 @@ private val logger = LoggerFactory.getLogger("software.medusa.codefarm.backend.a
 fun main() {
   val authenticationMode =
       IapAuthenticationMode(requiredEnvironmentVariable("CODEFARM_IAP_AUDIENCE"))
-  val inquiryService = InquiryService(openConnectionPool(productionDatabaseConnection()))
+  val inquiryService =
+      InquiryService(openConnectionPool(productionDatabaseConnection())) {
+        TODO("Publish to Pub/Sub")
+      }
 
   ApiStarter.start(port, authenticationMode, inquiryService).use {
     logger.info("Listening on port {}", it.port)

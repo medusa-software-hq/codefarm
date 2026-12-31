@@ -14,8 +14,10 @@ include(
     ":backend:gcp-support",
     // The API and its image, which runs it on Google Cloud
     ":backend:api",
+    // Background work
+    ":backend:worker",
     // Local stand-ins that tests and the local stack share, like a PostgreSQL; never in an image
     ":backend:local-helpers",
-    // The backend in one process, for a developer's machine
+    // The API and the worker in one process, for a developer's machine
     ":backend:local-stack",
 )

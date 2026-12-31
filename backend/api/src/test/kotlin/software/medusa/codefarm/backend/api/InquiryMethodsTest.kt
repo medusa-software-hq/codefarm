@@ -14,10 +14,11 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import software.medusa.codefarm.backend.core.inquiry.InquiryService
+import software.medusa.codefarm.backend.local_helpers.InMemoryTopic
 import software.medusa.codefarm.backend.local_helpers.LocalPostgres
 
 class InquiryMethodsTest {
-  private val inquiryService = InquiryService(LocalPostgres.createDatabase())
+  private val inquiryService = InquiryService(LocalPostgres.createDatabase(), InMemoryTopic())
 
   @Test
   fun `asks an inquiry and lists it`() = testApplication {

@@ -18,10 +18,11 @@ import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import software.medusa.codefarm.backend.core.inquiry.InquiryService
+import software.medusa.codefarm.backend.local_helpers.InMemoryTopic
 import software.medusa.codefarm.backend.local_helpers.LocalPostgres
 
 class ApiTest {
-  private val inquiryService = InquiryService(LocalPostgres.createDatabase())
+  private val inquiryService = InquiryService(LocalPostgres.createDatabase(), InMemoryTopic())
 
   private fun apiTest(block: suspend ApplicationTestBuilder.() -> Unit) = testApplication {
     application { api(FixedAuthenticationMode("someone@example.com"), inquiryService) }

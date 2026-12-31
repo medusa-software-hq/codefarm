@@ -34,13 +34,14 @@ import kotlin.test.assertEquals
 import org.slf4j.MDC
 import software.medusa.codefarm.backend.core.inquiry.InquiryService
 import software.medusa.codefarm.backend.core.userEmailKey
+import software.medusa.codefarm.backend.local_helpers.InMemoryTopic
 import software.medusa.codefarm.backend.local_helpers.LocalPostgres
 
 private const val audience = "/projects/1/global/backendServices/2"
 private const val keyId = "key"
 
 class IapAuthenticationModeTest {
-  private val inquiryService = InquiryService(LocalPostgres.createDatabase())
+  private val inquiryService = InquiryService(LocalPostgres.createDatabase(), InMemoryTopic())
 
   private val keyPair = generateKeyPair()
 
