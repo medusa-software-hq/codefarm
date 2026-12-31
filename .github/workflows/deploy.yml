@@ -173,20 +173,22 @@ jobs:
               newName: $IMAGES/frontend
               digest: $FRONTEND_DIGEST
           patches:
-            - patch: |
-                apiVersion: apps/v1
-                kind: Deployment
-                metadata:
-                  name: api
-                  namespace: codefarm-gen3-production
-                spec:
-                  template:
-                    spec:
-                      containers:
-                        - name: api
-                          env:
-                            - name: CODEFARM_IAP_AUDIENCE
-                              value: $IAP_AUDIENCE
+            - path: audience.yaml
+          YAML
+          cat > release/audience.yaml <<YAML
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: api
+            namespace: codefarm-gen3-production
+          spec:
+            template:
+              spec:
+                containers:
+                  - name: api
+                    env:
+                      - name: CODEFARM_IAP_AUDIENCE
+                        value: $IAP_AUDIENCE
           YAML
 
       # Deletes what deploy/ no longer declares: objects of these kinds with its label that this
