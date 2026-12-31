@@ -37,6 +37,6 @@ sealed interface InquiryState {
 
   @Serializable @SerialName("answered") data class Answered(val answer: String) : InquiryState
 
-  /** It was tried as often as it may be. */
-  @Serializable @SerialName("failed") data class Failed(val failure: String) : InquiryState
+  /** It was tried as often as it may be. Why each try failed is in the logs. */
+  @Serializable @SerialName("failed") data object Failed : InquiryState
 }

@@ -54,7 +54,7 @@ class WorkerTest {
   }
 
   private suspend fun awaitResult(): InquiryState = awaitInquiries { inquiries ->
-    inquiries.single().state.let { it is InquiryState.Answered || it is InquiryState.Failed }
+    inquiries.single().state.let { it is InquiryState.Answered || it == InquiryState.Failed }
   }
       .single()
       .state
@@ -71,7 +71,8 @@ class WorkerTest {
     val callCount = AtomicInteger()
     withWorker({ throw LanguageModelException("Failure ${callCount.incrementAndGet()}") }) {
       ask("Question")
-      assertEquals(InquiryState.Failed("Failure 3"), awaitResult())
+      assertEquals(InquiryState.Failed, awaitResult())
+      assertEquals(3, callCount.get())
     }
   }
 
@@ -85,7 +86,7 @@ class WorkerTest {
         )
     withWorker({ awaitCancellation() }, workerSettings) {
       ask("Question")
-      assertEquals(InquiryState.Failed("The language model took longer than 500ms."), awaitResult())
+      assertEquals(InquiryState.Failed, awaitResult())
     }
   }
 

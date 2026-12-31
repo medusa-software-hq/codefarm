@@ -75,7 +75,7 @@ class InquiryAnswerer(
     )
     try {
       withContext(Dispatchers.IO) {
-        val isWaiting = inquiryManager.failTry(claim, failure)
+        val isWaiting = inquiryManager.failTry(claim)
         if (isWaiting) jobPublisher.publishOrLeave(Job.AnswerInquiry(claim.inquiryId))
       }
     } catch (e: LeaseLostException) {

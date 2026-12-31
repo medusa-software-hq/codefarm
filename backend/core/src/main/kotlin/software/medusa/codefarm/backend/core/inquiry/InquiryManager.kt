@@ -4,6 +4,7 @@ import java.util.UUID
 import javax.sql.DataSource
 import kotlin.time.Duration
 import org.jooq.DSLContext
+import org.slf4j.LoggerFactory
 import software.medusa.codefarm.backend.core.storage.Database
 
 /**
@@ -34,8 +35,9 @@ class InquiryManager(dataSource: DataSource) : InquiryReader {
       database.transaction { dslContext ->
         val claim = InquiryQueries.lease(dslContext, inquiryId, leaseDuration, maxTryCount)
         if (claim == null) {
-          val failure = "Its workers stopped before answering, $maxTryCount times."
-          InquiryQueries.failIfTriedOut(dslContext, inquiryId, maxTryCount, failure)
+          if (InquiryQueries.failIfTriedOut(dslContext, inquiryId, maxTryCount)) {
+            logger.warn("The inquiry {} failed, as its last worker stopped", inquiryId.value)
+          }
         }
         claim
       }
@@ -46,17 +48,17 @@ class InquiryManager(dataSource: DataSource) : InquiryReader {
 
   /** Finishes the inquiry; throws [LeaseLostException] if the claim is lost. */
   fun answer(claim: InquiryClaim, answer: String) =
-      withClaim(claim) { dslContext -> InquiryQueries.finish(dslContext, claim, answer = answer) }
+      withClaim(claim) { dslContext -> InquiryQueries.answer(dslContext, claim, answer) }
 
   /**
    * Ends a failed try, and tells whether the inquiry now waits for another; if not, that was the
    * last one, and the inquiry is finished. Throws [LeaseLostException] if the claim is lost.
    */
-  fun failTry(claim: InquiryClaim, failure: String): Boolean {
+  fun failTry(claim: InquiryClaim): Boolean {
     val hasTriesLeft = claim.tryCount < maxTryCount
     withClaim(claim) { dslContext ->
       if (hasTriesLeft) InquiryQueries.release(dslContext, claim, claim.tryCount)
-      else InquiryQueries.finish(dslContext, claim, failure = failure)
+      else InquiryQueries.fail(dslContext, claim)
     }
     return hasTriesLeft
   }
@@ -85,5 +87,7 @@ class InquiryManager(dataSource: DataSource) : InquiryReader {
     const val maxTryCount = 3
 
     private const val latestInquiryCount = 50
+
+    private val logger = LoggerFactory.getLogger(InquiryManager::class.java)
   }
 }

@@ -34,7 +34,7 @@ export type InquiryState =
   | { readonly type: 'waiting' }
   | { readonly type: 'inProgress' }
   | { readonly type: 'answered'; readonly answer: string }
-  | { readonly type: 'failed'; readonly failure: string };
+  | { readonly type: 'failed' };
 
 /** A question for the language model, which a worker answers. */
 export interface Inquiry {

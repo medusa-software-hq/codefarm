@@ -12,7 +12,7 @@ import software.medusa.codefarm.backend.core.storage.jooq.Tables.INQUIRIES
 internal object InquiryQueries {
   private val isLeased = INQUIRIES.LEASE_UNTIL.gt(DSL.currentOffsetDateTime())
 
-  private val isUnfinished = INQUIRIES.ANSWER.isNull.and(INQUIRIES.FAILURE.isNull)
+  private val isUnfinished = INQUIRIES.ANSWER.isNull.and(INQUIRIES.FAILED_AT.isNull)
 
   /** Nobody is on it: it waits, or its worker stopped renewing the lease. */
   private val isUnattended =
@@ -45,7 +45,6 @@ internal object InquiryQueries {
         .limit(limit)
         .fetch { record ->
           val answer = record[INQUIRIES.ANSWER]
-          val failure = record[INQUIRIES.FAILURE]
           Inquiry(
               id = InquiryId(record[INQUIRIES.ID]),
               question = record[INQUIRIES.QUESTION],
@@ -53,7 +52,7 @@ internal object InquiryQueries {
               state =
                   when {
                     answer != null -> InquiryState.Answered(answer)
-                    failure != null -> InquiryState.Failed(failure)
+                    record[INQUIRIES.FAILED_AT] != null -> InquiryState.Failed
                     record[isInProgress] == true -> InquiryState.InProgress
                     else -> InquiryState.Waiting
                   },
@@ -97,11 +96,10 @@ internal object InquiryQueries {
       dslContext: DSLContext,
       inquiryId: InquiryId,
       maxTryCount: Int,
-      failure: String,
   ): Boolean =
       dslContext
           .update(INQUIRIES)
-          .set(INQUIRIES.FAILURE, failure)
+          .set(INQUIRIES.FAILED_AT, DSL.currentOffsetDateTime())
           .setNull(INQUIRIES.LEASE_ID)
           .setNull(INQUIRIES.LEASE_UNTIL)
           .where(
@@ -130,17 +128,21 @@ internal object InquiryQueries {
           .where(isHeldBy(claim))
           .execute() == 1
 
-  /** Finishes the inquiry, with either an answer or a failure. */
-  fun finish(
-      dslContext: DSLContext,
-      claim: InquiryClaim,
-      answer: String? = null,
-      failure: String? = null,
-  ): Boolean =
+  /** Finishes the inquiry with [answer]. */
+  fun answer(dslContext: DSLContext, claim: InquiryClaim, answer: String): Boolean =
       dslContext
           .update(INQUIRIES)
           .set(INQUIRIES.ANSWER, answer)
-          .set(INQUIRIES.FAILURE, failure)
+          .setNull(INQUIRIES.LEASE_ID)
+          .setNull(INQUIRIES.LEASE_UNTIL)
+          .where(isHeldBy(claim))
+          .execute() == 1
+
+  /** Finishes the inquiry without an answer. */
+  fun fail(dslContext: DSLContext, claim: InquiryClaim): Boolean =
+      dslContext
+          .update(INQUIRIES)
+          .set(INQUIRIES.FAILED_AT, DSL.currentOffsetDateTime())
           .setNull(INQUIRIES.LEASE_ID)
           .setNull(INQUIRIES.LEASE_UNTIL)
           .where(isHeldBy(claim))

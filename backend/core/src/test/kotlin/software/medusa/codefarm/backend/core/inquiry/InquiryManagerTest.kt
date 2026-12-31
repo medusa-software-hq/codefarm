@@ -50,7 +50,7 @@ class InquiryManagerTest {
     val claim = assertNotNull(inquiryManager.claim(inquiryId, 1.minutes))
 
     assertFailsWith<LeaseLostException> { inquiryManager.answer(lostClaim, "Late") }
-    assertFailsWith<LeaseLostException> { inquiryManager.failTry(lostClaim, "Late") }
+    assertFailsWith<LeaseLostException> { inquiryManager.failTry(lostClaim) }
     assertFailsWith<LeaseLostException> { inquiryManager.release(lostClaim) }
     assertFailsWith<LeaseLostException> { inquiryManager.renew(lostClaim, 1.minutes) }
 
@@ -65,11 +65,11 @@ class InquiryManagerTest {
     repeat(InquiryManager.maxTryCount) { index ->
       assertEquals(InquiryState.Waiting, onlyInquiry().state)
       val claim = assertNotNull(inquiryManager.claim(inquiryId, 1.minutes))
-      val isWaiting = inquiryManager.failTry(claim, "Failure ${index + 1}")
+      val isWaiting = inquiryManager.failTry(claim)
       assertEquals(index + 1 < InquiryManager.maxTryCount, isWaiting)
     }
 
-    assertEquals(InquiryState.Failed("Failure 3"), onlyInquiry().state)
+    assertEquals(InquiryState.Failed, onlyInquiry().state)
   }
 
   @Test
@@ -79,7 +79,7 @@ class InquiryManagerTest {
 
     assertNull(inquiryManager.claim(inquiryId, 1.minutes))
     assertEquals(
-        InquiryState.Failed("Its workers stopped before answering, 3 times."),
+        InquiryState.Failed,
         onlyInquiry().state,
     )
   }

@@ -16,7 +16,7 @@ function describeState(state: InquiryState): string {
     case 'answered':
       return state.answer;
     case 'failed':
-      return `Failed: ${state.failure}`;
+      return "Couldn't be answered";
   }
 }
 
