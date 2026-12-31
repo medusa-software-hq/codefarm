@@ -11,18 +11,14 @@ import com.google.cloud.pubsub.v1.MessageReceiver
 import com.google.cloud.pubsub.v1.Publisher
 import com.google.cloud.pubsub.v1.Subscriber
 import com.google.common.util.concurrent.MoreExecutors
-import com.google.protobuf.ByteString
 import com.google.pubsub.v1.ProjectSubscriptionName
-import com.google.pubsub.v1.PubsubMessage
 import com.google.pubsub.v1.TopicName
 import io.grpc.ManagedChannelBuilder
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import kotlin.coroutines.resume
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -30,13 +26,10 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.suspendCancellableCoroutine
 import org.slf4j.LoggerFactory
 
-private const val publishTimeoutSeconds = 10L
 private const val stopTimeoutSeconds = 5L
-
-/** Pub/Sub didn't do what it was asked to. */
-class PubSubException(message: String, cause: Throwable) : Exception(message, cause)
 
 /**
  * The Pub/Sub topics and subscriptions of the project [projectId], as the process' own account.
@@ -47,23 +40,16 @@ class PubSubClient(
     private val projectId: String,
     private val emulatorAddress: String? = null,
     private val resubscriptionDelay: Duration = 10.seconds,
-) : AutoCloseable {
-  private val publishersByTopicName = ConcurrentHashMap<String, Publisher>()
-
-  /** Returns once Pub/Sub has [message]; throws [PubSubException] if it doesn't take it. */
-  fun publish(topicName: String, message: String) {
-    val publisher = publishersByTopicName.computeIfAbsent(topicName, ::buildPublisher)
-    val publishing =
-        publisher.publish(
-            PubsubMessage.newBuilder().setData(ByteString.copyFromUtf8(message)).build()
-        )
-    try {
-      publishing.get(publishTimeoutSeconds, TimeUnit.SECONDS)
-    } catch (e: ExecutionException) {
-      throw PubSubException("Failed to publish to $topicName.", e.cause ?: e)
-    } catch (e: TimeoutException) {
-      throw PubSubException("Publishing to $topicName took too long.", e)
+) {
+  /** Opens the topic for publishing, until the result is closed. */
+  fun openPublisher(topicName: String): PubSubPublisher {
+    val builder = Publisher.newBuilder(TopicName.of(projectId, topicName))
+    if (emulatorAddress != null) {
+      builder
+          .setCredentialsProvider(emulatorCredentialsProvider)
+          .setChannelProvider(emulatorChannelProvider(emulatorAddress))
     }
+    return PubSubPublisher(topicName, builder.build())
   }
 
   /**
@@ -97,7 +83,6 @@ class PubSubClient(
       subscriptionName: String,
       handle: suspend (String) -> Unit,
   ): Throwable {
-    val failure = CompletableDeferred<Throwable>()
     val handling = SupervisorJob()
     val subscriber =
         buildSubscriber(subscriptionName) { message, reply ->
@@ -105,52 +90,36 @@ class PubSubClient(
           runBlocking(handling) { handle(message.data.toStringUtf8()) }
           reply.ack()
         }
-    subscriber.addListener(
-        object : ApiService.Listener() {
-          override fun failed(from: ApiService.State, cause: Throwable) {
-            failure.complete(cause)
-          }
-        },
-        MoreExecutors.directExecutor(),
-    )
-    subscriber.startAsync()
-
     try {
-      return failure.await()
+      return subscriber.startAndAwaitFailure()
     } finally {
       subscriber.stopAsync()
       handling.cancel()
-      // One that failed has stopped already
-      if (!failure.isCompleted) awaitStop(subscriber, subscriptionName)
+      awaitStop(subscriber, subscriptionName)
     }
   }
+
+  /** The listener comes first, as it isn't told of a failure from before it was added. */
+  private suspend fun Subscriber.startAndAwaitFailure(): Throwable =
+      suspendCancellableCoroutine { continuation ->
+        addListener(
+            object : ApiService.Listener() {
+              override fun failed(from: ApiService.State, failure: Throwable) =
+                  continuation.resume(failure)
+            },
+            MoreExecutors.directExecutor(),
+        )
+        startAsync()
+      }
 
   private fun awaitStop(subscriber: Subscriber, subscriptionName: String) {
     try {
       subscriber.awaitTerminated(stopTimeoutSeconds, TimeUnit.SECONDS)
     } catch (e: TimeoutException) {
       logger.warn("Receiving from {} didn't stop in time", subscriptionName, e)
-    } catch (e: IllegalStateException) {
-      logger.warn("Receiving from {} failed as it was stopped", subscriptionName, e)
+    } catch (_: IllegalStateException) {
+      // It failed, so it's stopped too
     }
-  }
-
-  /** Stops publishing. Subscriptions are closed on their own. */
-  override fun close() {
-    publishersByTopicName.values.forEach { it.shutdown() }
-    publishersByTopicName.values.forEach {
-      it.awaitTermination(stopTimeoutSeconds, TimeUnit.SECONDS)
-    }
-  }
-
-  private fun buildPublisher(topicName: String): Publisher {
-    val builder = Publisher.newBuilder(TopicName.of(projectId, topicName))
-    if (emulatorAddress != null) {
-      builder
-          .setCredentialsProvider(emulatorCredentialsProvider)
-          .setChannelProvider(emulatorChannelProvider(emulatorAddress))
-    }
-    return builder.build()
   }
 
   private fun buildSubscriber(

@@ -17,15 +17,19 @@ private const val jobTopicName = "jobs"
 private const val jobSubscriptionName = "worker-jobs"
 private const val reconciliationSubscriptionName = "worker-reconcile"
 
-/** Publishes jobs to Pub/Sub. */
-class PubSubJobPublisher(private val pubSubClient: PubSubClient) : MessagePublisher<Job> {
+/** Publishes jobs to Pub/Sub, until it's closed. */
+class PubSubJobPublisher(pubSubClient: PubSubClient) : MessagePublisher<Job>, AutoCloseable {
+  private val pubSubPublisher = pubSubClient.openPublisher(jobTopicName)
+
   override fun publish(message: Job) {
     try {
-      pubSubClient.publish(jobTopicName, encodeJob(message))
+      pubSubPublisher.publish(encodeJob(message))
     } catch (e: PubSubException) {
       throw PublishingException("Failed to publish $message.", e)
     }
   }
+
+  override fun close() = pubSubPublisher.close()
 }
 
 /** The jobs from Pub/Sub, for all workers to share. */

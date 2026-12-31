@@ -126,9 +126,11 @@ class PubSubClientTest {
   private val pubSubClient =
       PubSubClient("project", "localhost:${server.port}", resubscriptionDelay = 100.milliseconds)
 
+  private val publisher = pubSubClient.openPublisher("topic")
+
   @AfterTest
   fun stop() {
-    pubSubClient.close()
+    publisher.close()
     server.shutdownNow()
   }
 
@@ -141,7 +143,7 @@ class PubSubClientTest {
     pubSubClient
         .subscribe("subscription") { handledMessages += it }
         .use {
-          pubSubClient.publish("topic", "Hello")
+          publisher.publish("Hello")
           assertEquals("Hello", handledMessages.await())
           assertEquals("Hello", fakePubSub.acknowledgedMessages.await())
         }
@@ -156,7 +158,7 @@ class PubSubClientTest {
           check(handledMessages.size > 1) { "Fails at first" }
         }
         .use {
-          pubSubClient.publish("topic", "Hello")
+          publisher.publish("Hello")
           assertEquals("Hello", fakePubSub.acknowledgedMessages.await())
           assertEquals(listOf("Hello", "Hello"), handledMessages.toList())
         }
@@ -170,7 +172,7 @@ class PubSubClientTest {
           handledMessages += message
           awaitCancellation()
         }
-    pubSubClient.publish("topic", "Hello")
+    publisher.publish("Hello")
     assertEquals("Hello", handledMessages.await())
 
     subscription.close()
@@ -183,13 +185,15 @@ class PubSubClientTest {
     pubSubClient
         .subscribe("subscription") {}
         .use {
-          pubSubClient.publish("topic", "Hello")
+          publisher.publish("Hello")
           assertEquals("Hello", fakePubSub.acknowledgedMessages.await())
         }
   }
 
   @Test
   fun `tells when it can't publish`() {
-    assertFailsWith<PubSubException> { pubSubClient.publish("missing", "Hello") }
+    pubSubClient.openPublisher("missing").use { publisher ->
+      assertFailsWith<PubSubException> { publisher.publish("Hello") }
+    }
   }
 }

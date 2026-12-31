@@ -14,12 +14,13 @@ import software.medusa.codefarm.backend.worker.Worker
 /** Works in the cluster until the process is asked to stop, on the jobs that Pub/Sub brings. */
 fun main() {
   val pubSubClient = PubSubClient(requiredEnvironmentVariable("GOOGLE_CLOUD_PROJECT"))
+  val jobPublisher = PubSubJobPublisher(pubSubClient)
   val inquiryManager = InquiryManager(openConnectionPool(productionDatabaseConnection()))
   val worker =
       Worker(
           inquiryManager,
           FakeLanguageModel,
-          PubSubJobPublisher(pubSubClient),
+          jobPublisher,
           PubSubJobSubscription(pubSubClient),
           PubSubReconciliationSubscription(pubSubClient),
       )
@@ -30,7 +31,7 @@ fun main() {
           Thread {
             // Giving work back publishes jobs
             runningWorker.close()
-            pubSubClient.close()
+            jobPublisher.close()
           }
       )
   Thread.currentThread().join()
