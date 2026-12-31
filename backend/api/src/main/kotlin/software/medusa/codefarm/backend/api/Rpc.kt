@@ -1,13 +1,16 @@
 package software.medusa.codefarm.backend.api
 
+import io.ktor.http.BadContentTypeFormatException
 import io.ktor.http.HttpStatusCode
+import io.ktor.serialization.ContentConvertException
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.isHandled
+import io.ktor.server.plugins.BadRequestException
+import io.ktor.server.plugins.ContentTransformationException
 import io.ktor.server.request.receive
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.post
-import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -22,21 +25,36 @@ val apiJson = Json { encodeDefaults = true }
 suspend fun ApplicationCall.respondError(status: HttpStatusCode, code: String, message: String) =
     respond(status, ApiErrorBody(ApiError(code, message)))
 
-/** A request that can't be read: not JSON, or not this method's shape. */
-@Suppress("TooGenericExceptionCaught") // Ktor wraps what the deserializer throws in several ways
+/**
+ * Reads the request, or refuses one that isn't JSON of this method's shape, giving null.
+ *
+ * Ktor documents only [ContentTransformationException], but its JSON plugin wraps all it catches in
+ * [BadRequestException], even failures of our own, like a request that isn't [Serializable].
+ */
 suspend inline fun <reified Request : Any> ApplicationCall.receiveRequest(): Request? =
     try {
       receive<Request>()
-    } catch (e: CancellationException) {
-      throw e
-    } catch (e: Exception) {
+    } catch (e: BadRequestException) {
+      if (!e.isCallersFault) throw e.cause ?: e
       respondError(
           HttpStatusCode.BadRequest,
           "invalid_request",
-          e.message ?: "Not a valid request.",
+          "The body isn't JSON of the shape this method takes.",
+      )
+      null
+    } catch (_: ContentTransformationException) {
+      respondError(
+          HttpStatusCode.UnsupportedMediaType,
+          "unsupported_media_type",
+          "The body must be sent as application/json.",
       )
       null
     }
+
+/** Whether what the caller sent caused it: a body or a `Content-Type` that can't be parsed. */
+@PublishedApi
+internal val BadRequestException.isCallersFault: Boolean
+  get() = cause is ContentConvertException || cause is BadContentTypeFormatException
 
 /**
  * Declares the method [name] at `POST /api/<name>`: its request, read from the JSON body, goes to
