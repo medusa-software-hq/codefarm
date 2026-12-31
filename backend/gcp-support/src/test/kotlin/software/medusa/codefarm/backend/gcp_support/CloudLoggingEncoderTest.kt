@@ -7,7 +7,7 @@ import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
-import software.medusa.codefarm.backend.core.callerEmailKey
+import software.medusa.codefarm.backend.core.userEmailKey
 
 class CloudLoggingEncoderTest {
   private val logger = LoggerContext().getLogger("software.medusa.codefarm.Example")
@@ -29,14 +29,14 @@ class CloudLoggingEncoderTest {
     val line =
         encode(
             event(
-                logContext = mapOf(callerEmailKey to "a@b.c"),
+                logContext = mapOf(userEmailKey to "a@b.c"),
             ),
         )
 
     assertEquals(
         """{"time":"2026-10-08T12:00:00.123Z","severity":"INFO","message":"Did something",""" +
             """"logger":"software.medusa.codefarm.Example",""" +
-            """"logging.googleapis.com/labels":{"callerEmail":"a@b.c"}}""" +
+            """"logging.googleapis.com/labels":{"userEmail":"a@b.c"}}""" +
             "\n",
         line,
     )

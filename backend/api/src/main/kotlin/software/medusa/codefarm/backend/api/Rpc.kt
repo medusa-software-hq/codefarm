@@ -4,7 +4,6 @@ import io.ktor.http.BadContentTypeFormatException
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.ContentConvertException
 import io.ktor.server.application.ApplicationCall
-import io.ktor.server.application.isHandled
 import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.plugins.ContentTransformationException
 import io.ktor.server.request.receive
@@ -65,8 +64,6 @@ inline fun <reified Request : Any, reified Response : Any> Route.rpc(
     crossinline handle: suspend (Request) -> Response,
 ) {
   post(name) {
-    // Already refused
-    if (call.isHandled) return@post
     val request = call.receiveRequest<Request>() ?: return@post
     call.respond(handle(request))
   }
