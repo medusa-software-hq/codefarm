@@ -26,7 +26,9 @@ embedded-postgres-binaries-bom = { module = "io.zonky.test.postgres:embedded-pos
 flyway-core = { module = "org.flywaydb:flyway-core", version.ref = "flyway" }
 flyway-postgresql = { module = "org.flywaydb:flyway-database-postgresql", version.ref = "flyway" }
 google-cloud-bom = { module = "com.google.cloud:libraries-bom", version.ref = "google-cloud-bom" }
+google-cloud-pubsub = { module = "com.google.cloud:google-cloud-pubsub" }
 google-cloud-secretmanager = { module = "com.google.cloud:google-cloud-secretmanager" }
+grpc-google-cloud-pubsub = { module = "com.google.api.grpc:grpc-google-cloud-pubsub-v1" }
 hikari = { module = "com.zaxxer:HikariCP", version.ref = "hikari" }
 jooq = { module = "org.jooq:jooq", version.ref = "jooq" }
 jooq-codegen = { module = "org.jooq:jooq-codegen", version.ref = "jooq" }

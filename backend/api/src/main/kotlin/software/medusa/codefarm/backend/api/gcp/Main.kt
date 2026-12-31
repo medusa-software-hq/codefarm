@@ -3,9 +3,11 @@ package software.medusa.codefarm.backend.api.gcp
 import org.slf4j.LoggerFactory
 import software.medusa.codefarm.backend.api.ApiStarter
 import software.medusa.codefarm.backend.api.IapAuthenticationMode
+import software.medusa.codefarm.backend.core.gcp.PubSubJobPublisher
 import software.medusa.codefarm.backend.core.gcp.productionDatabaseConnection
 import software.medusa.codefarm.backend.core.inquiry.InquiryService
 import software.medusa.codefarm.backend.core.storage.openConnectionPool
+import software.medusa.codefarm.backend.gcp_support.PubSubClient
 import software.medusa.codefarm.backend.gcp_support.requiredEnvironmentVariable
 
 /** The port the Deployment's container exposes, and its Service routes to, behind IAP. */
@@ -20,10 +22,12 @@ private val logger = LoggerFactory.getLogger("software.medusa.codefarm.backend.a
 fun main() {
   val authenticationMode =
       IapAuthenticationMode(requiredEnvironmentVariable("CODEFARM_IAP_AUDIENCE"))
+  val pubSubClient = PubSubClient(requiredEnvironmentVariable("GOOGLE_CLOUD_PROJECT"))
   val inquiryService =
-      InquiryService(openConnectionPool(productionDatabaseConnection())) {
-        TODO("Publish to Pub/Sub")
-      }
+      InquiryService(
+          openConnectionPool(productionDatabaseConnection()),
+          PubSubJobPublisher(pubSubClient),
+      )
 
   ApiStarter.start(port, authenticationMode, inquiryService).use {
     logger.info("Listening on port {}", it.port)

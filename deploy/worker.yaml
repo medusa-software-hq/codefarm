@@ -1,0 +1,56 @@
+# The worker, from the image Jib builds. It serves no HTTP: Pub/Sub brings it work
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: worker
+  annotations:
+    # What the pods act as in Google Cloud, through Workload Identity
+    iam.gke.io/gcp-service-account: worker-pods@codefarm-gen3-p-bcb62e.iam.gserviceaccount.com
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+spec:
+  replicas: 1
+  # The old worker gives its work back before the new one starts, rather than both running at once
+  # within the namespace's quota
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: worker
+  template:
+    metadata:
+      labels:
+        app: worker
+    spec:
+      serviceAccountName: worker
+      # Nodes that serve Workload Identity
+      nodeSelector:
+        iam.gke.io/gke-metadata-server-enabled: 'true'
+      # Long enough for the worker to give its work back
+      terminationGracePeriodSeconds: 45
+      containers:
+        - name: worker
+          # CI sets the image it pushed, by digest
+          image: worker
+          env:
+            - name: GOOGLE_CLOUD_PROJECT
+              value: codefarm-gen3-p-bcb62e
+          envFrom:
+            - configMapRef:
+                name: database
+          resources:
+            requests:
+              cpu: 25m
+              memory: 256Mi
+            limits:
+              memory: 512Mi
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]

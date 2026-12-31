@@ -1,0 +1,9 @@
+# What the migration Job's pods run as
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: migration
+  annotations:
+    # What the pods act as in Google Cloud, through Workload Identity
+    iam.gke.io/gcp-service-account: migration-pods@codefarm-gen3-p-bcb62e.iam.gserviceaccount.com
+automountServiceAccountToken: false

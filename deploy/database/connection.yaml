@@ -1,0 +1,10 @@
+# Where the database is, and as whom to connect, in the Neon project codefarm-gen3-production: plain
+# configuration. Only the role's password is secret, `database-password` in Secret Manager
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: database
+data:
+  CODEFARM_DATABASE_HOST: ep-young-wind-bht2wcjh.c-10.eu-central-1.aws.neon.tech
+  CODEFARM_DATABASE_NAME: codefarm
+  CODEFARM_DATABASE_USER: codefarm

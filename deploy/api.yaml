@@ -1,4 +1,13 @@
 # The API, from the image Jib builds
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: api
+  annotations:
+    # What the pods act as in Google Cloud, through Workload Identity
+    iam.gke.io/gcp-service-account: api-pods@codefarm-gen3-p-bcb62e.iam.gserviceaccount.com
+automountServiceAccountToken: false
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -13,7 +22,10 @@ spec:
       labels:
         app: api
     spec:
-      automountServiceAccountToken: false
+      serviceAccountName: api
+      # Nodes that serve Workload Identity
+      nodeSelector:
+        iam.gke.io/gke-metadata-server-enabled: 'true'
       containers:
         - name: api
           # CI sets the image it pushed, by digest
@@ -25,12 +37,19 @@ spec:
             # The backend service IAP guards; CI looks it up
             - name: CODEFARM_IAP_AUDIENCE
               value: ''
+            - name: GOOGLE_CLOUD_PROJECT
+              value: codefarm-gen3-p-bcb62e
+          envFrom:
+            - configMapRef:
+                name: database
           resources:
+            # Within the namespace's quota (1Gi requested, 1536Mi limited) with the worker, the
+            # frontend, the migration Job and a rollout's extra pods
             requests:
               cpu: 25m
-              memory: 192Mi
+              memory: 256Mi
             limits:
-              memory: 320Mi
+              memory: 384Mi
           readinessProbe:
             httpGet:
               path: /healthz
