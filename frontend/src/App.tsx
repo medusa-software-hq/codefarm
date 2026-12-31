@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { sayHello } from './api.ts';
+import { Inquiries } from './Inquiries.tsx';
 
 /** Shows the service's greeting, to show the frontend reaches it. */
 export function App() {
@@ -27,6 +28,7 @@ export function App() {
     <main>
       <h1>Codefarm</h1>
       <p>{message}</p>
+      <Inquiries />
     </main>
   );
 }

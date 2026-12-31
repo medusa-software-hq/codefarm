@@ -32,12 +32,16 @@ import java.util.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import org.slf4j.MDC
+import software.medusa.codefarm.backend.core.inquiry.InquiryService
 import software.medusa.codefarm.backend.core.userEmailKey
+import software.medusa.codefarm.backend.local_helpers.LocalPostgres
 
 private const val audience = "/projects/1/global/backendServices/2"
 private const val keyId = "key"
 
 class IapAuthenticationModeTest {
+  private val inquiryService = InquiryService(LocalPostgres.createDatabase())
+
   private val keyPair = generateKeyPair()
 
   private val jwkProvider = JwkProvider { requestedKeyId ->
@@ -88,7 +92,7 @@ class IapAuthenticationModeTest {
   /** The API, and a route answering whom it takes the user for, and whom its logs name. */
   private fun iapTest(block: suspend ApplicationTestBuilder.() -> Unit) = testApplication {
     application {
-      api(IapAuthenticationMode(audience, jwkProvider))
+      api(IapAuthenticationMode(audience, jwkProvider), inquiryService)
       routing {
         authenticate {
           install(UserLogContext)

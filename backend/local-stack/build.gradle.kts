@@ -8,6 +8,8 @@ plugins {
 // cluster, so it leaves the API's gcp package alone
 dependencies {
   implementation(project(":backend:api"))
+  implementation(project(":backend:core"))
+  implementation(project(":backend:local-helpers"))
   implementation(libs.logback.classic)
 }
 

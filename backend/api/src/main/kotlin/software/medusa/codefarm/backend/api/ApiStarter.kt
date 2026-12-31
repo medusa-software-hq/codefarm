@@ -15,6 +15,7 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import kotlinx.coroutines.runBlocking
+import software.medusa.codefarm.backend.core.inquiry.InquiryService
 
 /** The API, running; closing it stops it. */
 interface ApiHandle : AutoCloseable {
@@ -23,7 +24,7 @@ interface ApiHandle : AutoCloseable {
 }
 
 /** The API's routes: `/healthz` for the load balancer, and every method under `/api/`. */
-fun Application.api(authenticationMode: AuthenticationMode) {
+fun Application.api(authenticationMode: AuthenticationMode, inquiryService: InquiryService) {
   install(ContentNegotiation) { json(apiJson) }
 
   install(Authentication) { with(authenticationMode) { setup() } }
@@ -37,6 +38,7 @@ fun Application.api(authenticationMode: AuthenticationMode) {
         install(UserLogContext)
 
         helloMethods()
+        inquiryMethods(inquiryService)
       }
     }
   }
@@ -45,8 +47,14 @@ fun Application.api(authenticationMode: AuthenticationMode) {
 /** API starter. */
 data object ApiStarter {
   /** Starts the API on [port] (0 for any free one). */
-  fun start(port: Int, authenticationMode: AuthenticationMode): ApiHandle {
-    val server = embeddedServer(CIO, port = port) { api(authenticationMode) }.start(wait = false)
+  fun start(
+      port: Int,
+      authenticationMode: AuthenticationMode,
+      inquiryService: InquiryService,
+  ): ApiHandle {
+    val server =
+        embeddedServer(CIO, port = port) { api(authenticationMode, inquiryService) }
+            .start(wait = false)
     val boundPort = runBlocking { server.engine.resolvedConnectors().first().port }
 
     return object : ApiHandle {

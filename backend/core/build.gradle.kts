@@ -3,6 +3,7 @@ plugins { alias(libs.plugins.kotlin.jvm) }
 // The domain and its storage. Only this module knows jOOQ, whose generated code, under
 // build/generated/jooq, stays in the stores
 dependencies {
+  implementation(project(":backend:gcp-support"))
   api(libs.hikari)
   implementation(libs.jooq)
   implementation(libs.slf4j.api)
