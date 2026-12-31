@@ -4,7 +4,7 @@ import org.slf4j.LoggerFactory
 import software.medusa.codefarm.backend.api.ApiStarter
 import software.medusa.codefarm.backend.api.IapAuthenticationMode
 import software.medusa.codefarm.backend.api.InquiryAsker
-import software.medusa.codefarm.backend.core.gcp.PubSubJobPublisher
+import software.medusa.codefarm.backend.core.gcp.openJobPublisher
 import software.medusa.codefarm.backend.core.gcp.productionDatabaseConnection
 import software.medusa.codefarm.backend.core.inquiry.InquiryManager
 import software.medusa.codefarm.backend.core.storage.openConnectionPool
@@ -25,7 +25,7 @@ fun main() {
       IapAuthenticationMode(requiredEnvironmentVariable("CODEFARM_IAP_AUDIENCE"))
   val pubSubClient = PubSubClient(requiredEnvironmentVariable("GOOGLE_CLOUD_PROJECT"))
   val inquiryManager = InquiryManager(openConnectionPool(productionDatabaseConnection()))
-  val inquiryAsker = InquiryAsker(inquiryManager, PubSubJobPublisher(pubSubClient))
+  val inquiryAsker = InquiryAsker(inquiryManager, pubSubClient.openJobPublisher())
 
   ApiStarter.start(port, authenticationMode, inquiryManager, inquiryAsker).use {
     logger.info("Listening on port {}", it.port)

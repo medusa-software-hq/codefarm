@@ -16,14 +16,14 @@ import software.medusa.codefarm.backend.core.messaging.MessageSubscription
 private val redeliveryDelay = 1.seconds
 
 /** A topic with a single subscription, for publishers and receivers in one process. */
-class InMemoryTopic<Message> : MessagePublisher<Message>, MessageSubscription<Message> {
-  private val channel = Channel<Message>(Channel.UNLIMITED)
+class InMemoryTopic<MessageT> : MessagePublisher<MessageT>, MessageSubscription<MessageT> {
+  private val channel = Channel<MessageT>(Channel.UNLIMITED)
 
-  override fun publish(message: Message) {
+  override fun publish(message: MessageT) {
     channel.trySend(message).getOrThrow()
   }
 
-  override fun receive(handle: suspend (Message) -> Unit): AutoCloseable {
+  override fun receive(handle: suspend (MessageT) -> Unit): AutoCloseable {
     val coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     coroutineScope.launch {
       for (message in channel) {
