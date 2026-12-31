@@ -128,6 +128,8 @@ class PubSubClientTest {
 
   private val publisher = pubSubClient.openPublisher("topic")
 
+  private val subscriber = pubSubClient.subscriber("subscription")
+
   @AfterTest
   fun stop() {
     publisher.close()
@@ -140,8 +142,8 @@ class PubSubClientTest {
   @Test
   fun `acknowledges messages once they're handled`() {
     val handledMessages = LinkedBlockingQueue<String>()
-    pubSubClient
-        .subscribe("subscription") { handledMessages += it }
+    subscriber
+        .receive { handledMessages += it }
         .use {
           publisher.publish("Hello")
           assertEquals("Hello", handledMessages.await())
@@ -152,8 +154,8 @@ class PubSubClientTest {
   @Test
   fun `gets a message again if handling it failed`() {
     val handledMessages = LinkedBlockingQueue<String>()
-    pubSubClient
-        .subscribe("subscription") { message ->
+    subscriber
+        .receive { message ->
           handledMessages += message
           check(handledMessages.size > 1) { "Fails at first" }
         }
@@ -167,11 +169,10 @@ class PubSubClientTest {
   @Test
   fun `cancels handling when it's closed, without acknowledging`() {
     val handledMessages = LinkedBlockingQueue<String>()
-    val subscription =
-        pubSubClient.subscribe("subscription") { message ->
-          handledMessages += message
-          awaitCancellation()
-        }
+    val subscription = subscriber.receive { message ->
+      handledMessages += message
+      awaitCancellation()
+    }
     publisher.publish("Hello")
     assertEquals("Hello", handledMessages.await())
 
@@ -182,8 +183,8 @@ class PubSubClientTest {
   @Test
   fun `keeps subscribing until it's let to`() {
     fakePubSub.refusalCount.set(3)
-    pubSubClient
-        .subscribe("subscription") {}
+    subscriber
+        .receive {}
         .use {
           publisher.publish("Hello")
           assertEquals("Hello", fakePubSub.acknowledgedMessages.await())
