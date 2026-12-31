@@ -17,15 +17,18 @@ import io.ktor.server.testing.testApplication
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
-import software.medusa.codefarm.backend.core.inquiry.InquiryService
+import software.medusa.codefarm.backend.core.inquiry.InquiryManager
 import software.medusa.codefarm.backend.local_helpers.InMemoryTopic
 import software.medusa.codefarm.backend.local_helpers.LocalPostgres
 
 class ApiTest {
-  private val inquiryService = InquiryService(LocalPostgres.createDatabase(), InMemoryTopic())
+  private val inquiryManager = InquiryManager(LocalPostgres.createDatabase())
+  private val inquiryAsker = InquiryAsker(inquiryManager, InMemoryTopic())
 
   private fun apiTest(block: suspend ApplicationTestBuilder.() -> Unit) = testApplication {
-    application { api(FixedAuthenticationMode("someone@example.com"), inquiryService) }
+    application {
+      api(FixedAuthenticationMode("someone@example.com"), inquiryManager, inquiryAsker)
+    }
     block()
   }
 

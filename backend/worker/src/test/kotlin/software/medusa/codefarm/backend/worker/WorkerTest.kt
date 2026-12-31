@@ -12,10 +12,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import software.medusa.codefarm.backend.core.inquiry.Inquiry
-import software.medusa.codefarm.backend.core.inquiry.InquiryService
+import software.medusa.codefarm.backend.core.inquiry.InquiryManager
 import software.medusa.codefarm.backend.core.inquiry.InquiryState
 import software.medusa.codefarm.backend.core.messaging.Job
-import software.medusa.codefarm.backend.core.messaging.PublishingException
 import software.medusa.codefarm.backend.core.messaging.ReconciliationRequest
 import software.medusa.codefarm.backend.local_helpers.InMemoryTopic
 import software.medusa.codefarm.backend.local_helpers.LocalPostgres
@@ -23,12 +22,11 @@ import software.medusa.codefarm.backend.local_helpers.LocalPostgres
 class WorkerTest {
   private val jobTopic = InMemoryTopic<Job>()
   private val reconciliationTopic = InMemoryTopic<ReconciliationRequest>()
-  private val dataSource = LocalPostgres.createDatabase()
-  private val inquiryService = InquiryService(dataSource, jobTopic)
+  private val inquiryManager = InquiryManager(LocalPostgres.createDatabase())
 
-  /** Its jobs get lost. */
-  private val disconnectedInquiryService =
-      InquiryService(dataSource) { throw PublishingException("Disconnected") }
+  private fun ask(question: String) {
+    jobTopic.publish(Job.AnswerInquiry(inquiryManager.add(question)))
+  }
 
   private fun withWorker(
       languageModel: LanguageModel,
@@ -36,13 +34,20 @@ class WorkerTest {
       test: suspend () -> Unit,
   ) {
     val worker =
-        Worker(inquiryService, languageModel, jobTopic, reconciliationTopic, workerSettings)
+        Worker(
+            inquiryManager,
+            languageModel,
+            jobTopic,
+            jobTopic,
+            reconciliationTopic,
+            workerSettings,
+        )
     worker.start().use { runBlocking { withTimeout(testTimeout) { test() } } }
   }
 
   private suspend fun awaitInquiries(condition: (List<Inquiry>) -> Boolean): List<Inquiry> {
     while (true) {
-      val inquiries = inquiryService.listLatest()
+      val inquiries = inquiryManager.listLatest()
       if (condition(inquiries)) return inquiries
       delay(pollInterval)
     }
@@ -57,7 +62,7 @@ class WorkerTest {
   @Test
   fun `answers what is asked`() =
       withWorker({ question -> "Answer to $question" }) {
-        inquiryService.ask("Question")
+        ask("Question")
         assertEquals(InquiryState.Answered("Answer to Question"), awaitResult())
       }
 
@@ -65,7 +70,7 @@ class WorkerTest {
   fun `tries again when the model fails, then gives up`() {
     val callCount = AtomicInteger()
     withWorker({ throw LanguageModelException("Failure ${callCount.incrementAndGet()}") }) {
-      inquiryService.ask("Question")
+      ask("Question")
       assertEquals(InquiryState.Failed("Failure 3"), awaitResult())
     }
   }
@@ -79,7 +84,7 @@ class WorkerTest {
             tryTimeout = 500.milliseconds,
         )
     withWorker({ awaitCancellation() }, workerSettings) {
-      inquiryService.ask("Question")
+      ask("Question")
       assertEquals(InquiryState.Failed("The language model took longer than 500ms."), awaitResult())
     }
   }
@@ -95,7 +100,7 @@ class WorkerTest {
       "Answer"
     }
     withWorker(languageModel, workerSettings) {
-      inquiryService.ask("Question")
+      ask("Question")
       assertEquals(InquiryState.Answered("Answer"), awaitResult())
       assertEquals(1, callCount.get())
     }
@@ -103,8 +108,8 @@ class WorkerTest {
 
   @Test
   fun `soon finds what a crashed worker left, after its lease expires`() {
-    val inquiryId = disconnectedInquiryService.ask("Question")
-    assertNotNull(disconnectedInquiryService.claim(inquiryId, 500.milliseconds))
+    val inquiryId = inquiryManager.add("Question")
+    assertNotNull(inquiryManager.claim(inquiryId, 500.milliseconds))
 
     withWorker({ "Answer" }, WorkerSettings(leaseDuration = 1.seconds)) {
       assertEquals(InquiryState.Answered("Answer"), awaitResult())
@@ -115,10 +120,10 @@ class WorkerTest {
   fun `finds work whose job was lost when asked to reconcile`() =
       withWorker({ question -> "Answer to $question" }) {
         // Shows that the reconciliation at the start is over
-        inquiryService.ask("Published")
+        ask("Published")
         awaitInquiries { inquiries -> inquiries.single().state is InquiryState.Answered }
 
-        disconnectedInquiryService.ask("Lost")
+        inquiryManager.add("Lost")
         reconciliationTopic.publish(ReconciliationRequest)
         awaitInquiries { inquiries -> inquiries.all { it.state is InquiryState.Answered } }
       }
@@ -131,10 +136,10 @@ class WorkerTest {
       "Answer"
     }
     withWorker(languageModel, WorkerSettings(slotCount = 2)) {
-      repeat(3) { inquiryService.ask("Question $it") }
+      repeat(3) { ask("Question $it") }
       awaitInquiries { inquiries -> inquiries.count { it.state == InquiryState.InProgress } == 2 }
       delay(300.milliseconds)
-      assertEquals(1, inquiryService.listLatest().count { it.state == InquiryState.Waiting })
+      assertEquals(1, inquiryManager.listLatest().count { it.state == InquiryState.Waiting })
 
       finish.complete(Unit)
       awaitInquiries { inquiries -> inquiries.all { it.state is InquiryState.Answered } }
@@ -144,11 +149,11 @@ class WorkerTest {
   @Test
   fun `gives work back when it stops`() {
     withWorker({ awaitCancellation() }) {
-      inquiryService.ask("Question")
+      ask("Question")
       awaitInquiries { inquiries -> inquiries.single().state == InquiryState.InProgress }
     }
 
-    val inquiry = inquiryService.listLatest().single()
+    val inquiry = inquiryManager.listLatest().single()
     assertEquals(InquiryState.Waiting, inquiry.state)
     assertEquals(0, inquiry.tryCount)
     withWorker({ "Answer" }) { assertEquals(InquiryState.Answered("Answer"), awaitResult()) }

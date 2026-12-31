@@ -18,10 +18,12 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
-import software.medusa.codefarm.backend.core.inquiry.InquiryService
+import software.medusa.codefarm.backend.core.inquiry.InquiryManager
 import software.medusa.codefarm.backend.core.messaging.Job
+import software.medusa.codefarm.backend.core.messaging.MessagePublisher
 import software.medusa.codefarm.backend.core.messaging.MessageSubscription
 import software.medusa.codefarm.backend.core.messaging.ReconciliationRequest
+import software.medusa.codefarm.backend.core.messaging.publishOrLeave
 
 /** How a worker paces itself. */
 data class WorkerSettings(
@@ -43,13 +45,15 @@ data class WorkerSettings(
  * than do that itself, so all workers share it.
  */
 class Worker(
-    private val inquiryService: InquiryService,
+    private val inquiryManager: InquiryManager,
     languageModel: LanguageModel,
+    private val jobPublisher: MessagePublisher<Job>,
     private val jobSubscription: MessageSubscription<Job>,
     private val reconciliationSubscription: MessageSubscription<ReconciliationRequest>,
     private val workerSettings: WorkerSettings = WorkerSettings(),
 ) {
-  private val inquiryAnswerer = InquiryAnswerer(inquiryService, languageModel, workerSettings)
+  private val inquiryAnswerer =
+      InquiryAnswerer(inquiryManager, languageModel, jobPublisher, workerSettings)
 
   /** Works until the result is closed, which gives the unfinished work back. */
   fun start(): AutoCloseable {
@@ -104,15 +108,18 @@ class Worker(
       when (job) {
         is Job.AnswerInquiry ->
             withContext(Dispatchers.IO) {
-                  inquiryService.claim(job.inquiryId, workerSettings.leaseDuration)
+                  inquiryManager.claim(job.inquiryId, workerSettings.leaseDuration)
                 }
                 ?.let { claim -> { inquiryAnswerer.answer(claim) } }
       }
 
-  private suspend fun reconcile() {
-    val count = withContext(Dispatchers.IO) { inquiryService.publishUnattended() }
-    logger.info("Reconciled: published {} jobs", count)
-  }
+  /** Each kind of entity that needs work has its query here. */
+  private suspend fun reconcile() =
+      withContext(Dispatchers.IO) {
+        val inquiryIds = inquiryManager.listUnattended()
+        inquiryIds.forEach { jobPublisher.publishOrLeave(Job.AnswerInquiry(it)) }
+        logger.info("Reconciled: {} inquiries were unattended", inquiryIds.size)
+      }
 
   /**
    * Finds work a crashed worker left. This one may well have started in its place, before its

@@ -13,16 +13,19 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import software.medusa.codefarm.backend.core.inquiry.InquiryService
+import software.medusa.codefarm.backend.core.inquiry.InquiryManager
 import software.medusa.codefarm.backend.local_helpers.InMemoryTopic
 import software.medusa.codefarm.backend.local_helpers.LocalPostgres
 
 class InquiryMethodsTest {
-  private val inquiryService = InquiryService(LocalPostgres.createDatabase(), InMemoryTopic())
+  private val inquiryManager = InquiryManager(LocalPostgres.createDatabase())
+  private val inquiryAsker = InquiryAsker(inquiryManager, InMemoryTopic())
 
   @Test
   fun `asks an inquiry and lists it`() = testApplication {
-    application { api(FixedAuthenticationMode("someone@example.com"), inquiryService) }
+    application {
+      api(FixedAuthenticationMode("someone@example.com"), inquiryManager, inquiryAsker)
+    }
 
     suspend fun call(method: String, body: String) =
         client

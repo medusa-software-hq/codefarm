@@ -5,7 +5,7 @@ import software.medusa.codefarm.backend.core.gcp.PubSubJobPublisher
 import software.medusa.codefarm.backend.core.gcp.PubSubJobSubscription
 import software.medusa.codefarm.backend.core.gcp.PubSubReconciliationSubscription
 import software.medusa.codefarm.backend.core.gcp.productionDatabaseConnection
-import software.medusa.codefarm.backend.core.inquiry.InquiryService
+import software.medusa.codefarm.backend.core.inquiry.InquiryManager
 import software.medusa.codefarm.backend.core.storage.openConnectionPool
 import software.medusa.codefarm.backend.gcp_support.PubSubClient
 import software.medusa.codefarm.backend.gcp_support.requiredEnvironmentVariable
@@ -18,15 +18,12 @@ import software.medusa.codefarm.backend.worker.Worker
  */
 fun main() {
   val pubSubClient = PubSubClient(requiredEnvironmentVariable("GOOGLE_CLOUD_PROJECT"))
-  val inquiryService =
-      InquiryService(
-          openConnectionPool(productionDatabaseConnection()),
-          PubSubJobPublisher(pubSubClient),
-      )
+  val inquiryManager = InquiryManager(openConnectionPool(productionDatabaseConnection()))
   val worker =
       Worker(
-          inquiryService,
+          inquiryManager,
           FakeLanguageModel,
+          PubSubJobPublisher(pubSubClient),
           PubSubJobSubscription(pubSubClient, onFailure = { exitProcess(1) }),
           PubSubReconciliationSubscription(pubSubClient, onFailure = { exitProcess(1) }),
       )

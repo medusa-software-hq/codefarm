@@ -11,13 +11,17 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.slf4j.LoggerFactory
 import software.medusa.codefarm.backend.core.inquiry.InquiryClaim
-import software.medusa.codefarm.backend.core.inquiry.InquiryService
+import software.medusa.codefarm.backend.core.inquiry.InquiryManager
 import software.medusa.codefarm.backend.core.inquiry.LeaseLostException
+import software.medusa.codefarm.backend.core.messaging.Job
+import software.medusa.codefarm.backend.core.messaging.MessagePublisher
+import software.medusa.codefarm.backend.core.messaging.publishOrLeave
 
 /** Answers the inquiries it's given claims to, with [languageModel]. */
 class InquiryAnswerer(
-    private val inquiryService: InquiryService,
+    private val inquiryManager: InquiryManager,
     private val languageModel: LanguageModel,
+    private val jobPublisher: MessagePublisher<Job>,
     private val workerSettings: WorkerSettings,
 ) {
   /**
@@ -30,7 +34,7 @@ class InquiryAnswerer(
     logger.info("Answering the inquiry {}, try {}", inquiryId, claim.tryCount)
     try {
       val answer = answerWhileRenewing(claim)
-      withContext(Dispatchers.IO) { inquiryService.answer(claim, answer) }
+      withContext(Dispatchers.IO) { inquiryManager.answer(claim, answer) }
       logger.info("Answered the inquiry {}", inquiryId)
     } catch (e: LeaseLostException) {
       logger.warn("Dropped the inquiry {}, as another worker may be on it", inquiryId, e)
@@ -39,7 +43,10 @@ class InquiryAnswerer(
     } catch (_: TimeoutCancellationException) {
       failTry(claim, "The language model took longer than ${workerSettings.tryTimeout}.")
     } catch (e: CancellationException) {
-      withContext(NonCancellable + Dispatchers.IO) { inquiryService.release(claim) }
+      withContext(NonCancellable + Dispatchers.IO) {
+        inquiryManager.release(claim)
+        jobPublisher.publishOrLeave(Job.AnswerInquiry(claim.inquiryId))
+      }
       logger.info("Gave the inquiry {} back", inquiryId)
       throw e
     }
@@ -55,7 +62,7 @@ class InquiryAnswerer(
   private suspend fun renewRepeatedly(claim: InquiryClaim) {
     while (true) {
       delay(workerSettings.renewalInterval)
-      withContext(Dispatchers.IO) { inquiryService.renew(claim, workerSettings.leaseDuration) }
+      withContext(Dispatchers.IO) { inquiryManager.renew(claim, workerSettings.leaseDuration) }
     }
   }
 
@@ -67,7 +74,10 @@ class InquiryAnswerer(
         failure,
     )
     try {
-      withContext(Dispatchers.IO) { inquiryService.failTry(claim, failure) }
+      withContext(Dispatchers.IO) {
+        val isWaiting = inquiryManager.failTry(claim, failure)
+        if (isWaiting) jobPublisher.publishOrLeave(Job.AnswerInquiry(claim.inquiryId))
+      }
     } catch (e: LeaseLostException) {
       logger.warn("The failed try had lost its lease", e)
     }

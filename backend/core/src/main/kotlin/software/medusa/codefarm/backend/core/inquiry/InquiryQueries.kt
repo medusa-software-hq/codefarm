@@ -9,7 +9,7 @@ import org.jooq.types.DayToSecond
 import software.medusa.codefarm.backend.core.storage.jooq.Tables.INQUIRIES
 
 /** The inquiries in the database, each method within its caller's transaction. */
-internal object InquiryStore {
+internal object InquiryQueries {
   private val isLeased = INQUIRIES.LEASE_UNTIL.gt(DSL.currentOffsetDateTime())
 
   private val isUnfinished = INQUIRIES.ANSWER.isNull.and(INQUIRIES.FAILURE.isNull)

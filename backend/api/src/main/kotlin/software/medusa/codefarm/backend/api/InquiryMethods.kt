@@ -6,7 +6,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import software.medusa.codefarm.backend.core.inquiry.Inquiry
-import software.medusa.codefarm.backend.core.inquiry.InquiryService
+import software.medusa.codefarm.backend.core.inquiry.InquiryReader
 import software.medusa.codefarm.backend.core.inquiry.InquiryState
 
 @Serializable data class AskInquiryRequest(val question: String)
@@ -56,14 +56,14 @@ private fun Inquiry.dump() =
     )
 
 /** Asks inquiries, and follows them until a worker has answered. */
-fun Route.inquiryMethods(inquiryService: InquiryService) {
+fun Route.inquiryMethods(inquiryReader: InquiryReader, inquiryAsker: InquiryAsker) {
   rpc<AskInquiryRequest, AskInquiryResponse>("askInquiry") { request ->
-    val inquiryId = withContext(Dispatchers.IO) { inquiryService.ask(request.question) }
+    val inquiryId = withContext(Dispatchers.IO) { inquiryAsker.ask(request.question) }
     AskInquiryResponse(inquiryId.value.toString())
   }
 
   rpc<ListInquiriesRequest, ListInquiriesResponse>("listInquiries") {
-    val inquiries = withContext(Dispatchers.IO) { inquiryService.listLatest() }
+    val inquiries = withContext(Dispatchers.IO) { inquiryReader.listLatest() }
     ListInquiriesResponse(inquiries.map { it.dump() })
   }
 }
