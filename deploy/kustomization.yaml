@@ -13,6 +13,8 @@ labels:
     includeSelectors: false
 
 resources:
+  - database
   - api.yaml
+  - worker.yaml
   - frontend.yaml
   - route.yaml

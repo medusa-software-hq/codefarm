@@ -32,5 +32,5 @@ jobs:
       - name: Build
         run: ./gradlew build
 
-      - name: Build the image
-        run: ./gradlew :backend:api:jibBuildTar
+      - name: Build the images
+        run: ./gradlew --parallel :backend:{api,worker,migration}:jibBuildTar

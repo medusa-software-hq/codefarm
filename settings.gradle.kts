@@ -6,12 +6,18 @@ plugins {
 rootProject.name = "codefarm"
 
 include(
-    // Words every module may use, like the log context's keys
+    // The domain, its storage, and what the API and the worker share
     ":backend:core",
-    // What production entry points need on Google Cloud: logs Cloud Logging reads
+    // Brings the database's schema up to date, and its image
+    ":backend:migration",
+    // What any project needs on Google Cloud: logs Cloud Logging reads, secrets, a Pub/Sub client
     ":backend:gcp-support",
     // The API and its image, which runs it on Google Cloud
     ":backend:api",
-    // The backend in one process, for a developer's machine
+    // Background work, and its image
+    ":backend:worker",
+    // Local stand-ins that tests and the local stack share, like a PostgreSQL; never in an image
+    ":backend:local-helpers",
+    // The API and the worker in one process, for a developer's machine
     ":backend:local-stack",
 )

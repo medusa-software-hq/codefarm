@@ -4,10 +4,14 @@ plugins {
   application
 }
 
-// The backend in one process, for a developer's machine, with a fixed user. It never runs in the
-// cluster, so it leaves the API's gcp package alone
+// The API and the worker in one process, for a developer's machine, with a fixed user. It never
+// runs
+// in the cluster, so it leaves the gcp packages alone
 dependencies {
   implementation(project(":backend:api"))
+  implementation(project(":backend:core"))
+  implementation(project(":backend:local-helpers"))
+  implementation(project(":backend:worker"))
   implementation(libs.logback.classic)
 }
 

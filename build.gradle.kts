@@ -1,3 +1,4 @@
+import com.google.cloud.tools.jib.gradle.JibExtension
 import dev.detekt.gradle.extensions.DetektExtension
 import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 
@@ -12,6 +13,7 @@ plugins {
 val kotlinJvmPluginId = libs.plugins.kotlin.jvm.get().pluginId
 val ktfmtPluginId = libs.plugins.ktfmt.get().pluginId
 val detektPluginId = libs.plugins.detekt.get().pluginId
+val jibPluginId = libs.plugins.jib.get().pluginId
 
 val javaVersion = 25
 
@@ -40,6 +42,18 @@ subprojects {
 
     // Preserve parameter names in bytecode for runtime reflection
     tasks.withType<JavaCompile>().configureEach { options.compilerArgs.add("-parameters") }
+  }
+
+  // Every image runs on the same JRE, and logs as Cloud Logging reads it
+  pluginManager.withPlugin(jibPluginId) {
+    extensions.configure<JibExtension> {
+      from {
+        // Pinned by digest, so the same sources always give the same image
+        image =
+            "eclipse-temurin:25-jre@sha256:fcd7fd7b387f94bb2ac461478a7436ad8e349924c374ea8313919624dceae636"
+      }
+      container { jvmFlags = listOf("-Dlogback.configurationFile=logback-json.xml") }
+    }
   }
 
   // The same sources give the same archives, and so the same images

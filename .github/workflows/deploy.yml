@@ -30,6 +30,7 @@ jobs:
     name: Check frontend
     uses: ./.github/workflows/check-frontend.yml
 
+  # The backend's images from one Gradle run, which compiles the shared modules once
   publish-backend:
     name: Publish the backend
     needs: check-backend
@@ -37,6 +38,8 @@ jobs:
 
     outputs:
       api: ${{ steps.push.outputs.api }}
+      worker: ${{ steps.push.outputs.worker }}
+      migration: ${{ steps.push.outputs.migration }}
 
     steps:
       - uses: actions/checkout@v7.0.1
@@ -56,14 +59,20 @@ jobs:
 
       # Unchanged sources give the same image, whose layers are already there; the tag names the
       # commit, and tags are immutable
-      - name: Build and push the image
+      - name: Build and push the images
         id: push
         run: |
-          ./gradlew :backend:api:jib \
-            -PapiImage="$IMAGES/api:$GITHUB_SHA" -Djib.to.credHelper=gcloud
-          digest=$(cat backend/api/build/jib-image.digest)
-          echo "api=$digest" >> "$GITHUB_OUTPUT"
-          echo "Pushed \`api@$digest\`" | tee -a "$GITHUB_STEP_SUMMARY"
+          images=(api worker migration)
+          arguments=()
+          for image in "${images[@]}"; do
+            arguments+=(":backend:$image:jib" "-P${image}Image=$IMAGES/$image:$GITHUB_SHA")
+          done
+          ./gradlew --parallel "${arguments[@]}" -Djib.to.credHelper=gcloud
+          for image in "${images[@]}"; do
+            digest=$(cat "backend/$image/build/jib-image.digest")
+            echo "$image=$digest" >> "$GITHUB_OUTPUT"
+            echo "Pushed \`$image@$digest\`" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
 
   publish-frontend:
     name: Publish the frontend
@@ -157,6 +166,8 @@ jobs:
         env:
           IAP_AUDIENCE: ${{ steps.iap.outputs.audience }}
           API_DIGEST: ${{ needs.publish-backend.outputs.api }}
+          WORKER_DIGEST: ${{ needs.publish-backend.outputs.worker }}
+          MIGRATION_DIGEST: ${{ needs.publish-backend.outputs.migration }}
           FRONTEND_DIGEST: ${{ needs.publish-frontend.outputs.digest }}
         run: |
           mkdir release
@@ -169,6 +180,9 @@ jobs:
             - name: api
               newName: $IMAGES/api
               digest: $API_DIGEST
+            - name: worker
+              newName: $IMAGES/worker
+              digest: $WORKER_DIGEST
             - name: frontend
               newName: $IMAGES/frontend
               digest: $FRONTEND_DIGEST
@@ -190,10 +204,35 @@ jobs:
                       - name: CODEFARM_IAP_AUDIENCE
                         value: $IAP_AUDIENCE
           YAML
+          mkdir migration
+          cat > migration/kustomization.yaml <<YAML
+          apiVersion: kustomize.config.k8s.io/v1beta1
+          kind: Kustomization
+          resources:
+            - ../deploy/migration
+          nameSuffix: -$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT
+          images:
+            - name: migration
+              newName: $IMAGES/migration
+              digest: $MIGRATION_DIGEST
+          YAML
+
+      # Before either Deployment rolls out, so that neither runs on a schema it doesn't know
+      - name: Migrate the database
+        run: |
+          job="job/migration-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          namespace=codefarm-gen3-production
+          kubectl apply --kustomize deploy/database
+          kubectl apply --kustomize migration
+          complete=true
+          kubectl wait "$job" -n "$namespace" --timeout 300s --for=condition=Complete || complete=false
+          kubectl logs "$job" -n "$namespace" || true
+          [ "$complete" = true ]
 
       # Deletes what deploy/ no longer declares: objects of these kinds with its label that this
-      # apply doesn't name, so a renamed Deployment doesn't keep running. Fails if a
-      # Deployment's new pods don't become ready, leaving the old ones serving
+      # apply doesn't name, so a renamed Deployment doesn't keep running. The migration Jobs have
+      # no label, and Jobs aren't listed. Fails if a Deployment's new pods don't become ready,
+      # leaving the API's and the frontend's old ones serving
       - name: Apply
         run: |
           kinds=(
@@ -209,7 +248,7 @@ jobs:
           for kind in "${kinds[@]}"; do allowlist+=(--prune-allowlist "$kind"); done
           kubectl apply --kustomize release --prune \
             --selector app.kubernetes.io/part-of=codefarm-gen3 "${allowlist[@]}"
-          for deployment in api frontend; do
+          for deployment in api worker frontend; do
             kubectl rollout status "deployment/$deployment" \
               --namespace codefarm-gen3-production --timeout 180s
           done

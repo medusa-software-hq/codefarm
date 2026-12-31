@@ -8,7 +8,7 @@ plugins {
 
 // HTTP: who the user is, requests and responses; and its image, which runs it on Google Cloud
 dependencies {
-  implementation(project(":backend:core"))
+  api(project(":backend:core"))
   implementation(project(":backend:gcp-support"))
   api(libs.ktor.server.core)
   implementation(libs.ktor.server.auth)
@@ -18,6 +18,7 @@ dependencies {
   implementation(libs.ktor.serialization.kotlinx.json)
   implementation(libs.kotlinx.coroutines.slf4j)
 
+  testImplementation(project(":backend:local-helpers"))
   testImplementation(libs.kotlin.test)
   testImplementation(libs.ktor.server.test.host)
 }
@@ -25,16 +26,10 @@ dependencies {
 application { mainClass = "software.medusa.codefarm.backend.api.gcp.MainKt" }
 
 jib {
-  from {
-    // Pinned by digest, so the same sources always give the same image
-    image =
-        "eclipse-temurin:25-jre@sha256:fcd7fd7b387f94bb2ac461478a7436ad8e349924c374ea8313919624dceae636"
-  }
   // Its name locally; publishing names where it goes, with -PapiImage
   to { image = providers.gradleProperty("apiImage").getOrElse("api") }
   container {
     mainClass = application.mainClass.get()
     ports = listOf("8080")
-    jvmFlags = listOf("-Dlogback.configurationFile=logback-json.xml")
   }
 }

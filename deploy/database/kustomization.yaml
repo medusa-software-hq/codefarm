@@ -1,0 +1,15 @@
+# What the migration Job needs in place. It's a part of deploy/, but CI applies it on its own first,
+# as the Job runs before the rest is applied
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: codefarm-gen3-production
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: codefarm-gen3
+    includeSelectors: false
+
+resources:
+  - connection.yaml
+  - migration-account.yaml
