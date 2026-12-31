@@ -160,6 +160,16 @@ class WorkerTest {
     withWorker({ "Answer" }) { assertEquals(InquiryState.Answered("Answer"), awaitResult()) }
   }
 
+  @Test
+  fun `leaves nothing leased, whenever it stops`() {
+    repeat(30) { index ->
+      ask("Question $index")
+      withWorker({ awaitCancellation() }) { delay(index.milliseconds) }
+      val states = inquiryManager.listLatest().map { it.state }.toSet()
+      assertEquals(setOf<InquiryState>(InquiryState.Waiting), states)
+    }
+  }
+
   private companion object {
     val testTimeout = 15.seconds
     val pollInterval = 50.milliseconds

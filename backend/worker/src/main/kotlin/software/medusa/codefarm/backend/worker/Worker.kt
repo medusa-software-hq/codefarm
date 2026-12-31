@@ -3,11 +3,10 @@ package software.medusa.codefarm.backend.worker
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -15,6 +14,7 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
@@ -82,36 +82,35 @@ class Worker(
     }
   }
 
-  /** Waits for a free slot, then starts the job's work in [workScope], if it still needs doing. */
+  /**
+   * Starts the job in [workScope], and returns once it's claimed, or there's nothing to do. Throws
+   * if it ends before, which has the job delivered again.
+   */
   private suspend fun takeJob(job: Job, slots: Semaphore, workScope: CoroutineScope) {
-    slots.acquire()
-    var isWorking = false
-    try {
-      // Once it's claimed, the work must start, if only to be given back
-      withContext(NonCancellable) {
-        val work = claimWork(job)
-        if (work != null) {
-          // Atomic, as it must run even if the scope was just cancelled
-          workScope
-              .launch(start = CoroutineStart.ATOMIC) { work() }
-              .invokeOnCompletion { slots.release() }
-          isWorking = true
+    val claiming = CompletableDeferred<Unit>()
+    workScope
+        // For the blocking claim
+        .launch(Dispatchers.IO) {
+          slots.withPermit { doJob(job, onClaimed = { claiming.complete(Unit) }) }
         }
-      }
-    } finally {
-      if (!isWorking) slots.release()
-    }
+        // Does nothing if it was claimed
+        .invokeOnCompletion { failure ->
+          if (failure == null) claiming.complete(Unit) else claiming.completeExceptionally(failure)
+        }
+    claiming.await()
   }
 
-  /** Leases what [job] names, giving what to do with it; null if there's nothing to do. */
-  private suspend fun claimWork(job: Job): (suspend () -> Unit)? =
-      when (job) {
-        is Job.AnswerInquiry ->
-            withContext(Dispatchers.IO) {
-                  inquiryManager.claim(job.inquiryId, workerSettings.leaseDuration)
-                }
-                ?.let { claim -> { inquiryAnswerer.answer(claim) } }
+  /** Does what [job] names, unless it's done or someone else is on it. */
+  private suspend fun doJob(job: Job, onClaimed: () -> Unit) {
+    when (job) {
+      is Job.AnswerInquiry -> {
+        // Not suspending, so a cancellation can't come between the claim and what gives it back
+        val claim = inquiryManager.claim(job.inquiryId, workerSettings.leaseDuration) ?: return
+        onClaimed()
+        inquiryAnswerer.answer(claim)
       }
+    }
+  }
 
   /** Each kind of entity that needs work has its query here. */
   private suspend fun reconcile() =
