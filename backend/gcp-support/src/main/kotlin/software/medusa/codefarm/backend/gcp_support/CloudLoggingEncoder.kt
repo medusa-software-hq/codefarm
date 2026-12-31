@@ -7,7 +7,6 @@ import ch.qos.logback.core.encoder.EncoderBase
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import software.medusa.codefarm.backend.core.traceIdKey
 
 /** A log entry as Cloud Logging reads it from a line of JSON. */
 @Serializable
@@ -18,18 +17,14 @@ data class CloudLoggingEntry(
     val logger: String,
     // Where Error Reporting looks for it
     @SerialName("stack_trace") val stackTrace: String?,
-    @SerialName("logging.googleapis.com/trace") val trace: String?,
     @SerialName("logging.googleapis.com/labels") val labels: Map<String, String>?,
 )
 
 /**
  * Writes each event as a line of JSON that Cloud Logging reads into an entry: with its severity,
- * under its request's trace, and with the rest of the log context as labels.
+ * and with the log context as labels.
  */
 class CloudLoggingEncoder : EncoderBase<ILoggingEvent>() {
-  /** The project of the traces, which Cloud Logging names them by; none, no traces. */
-  var projectId: String = ""
-
   private val json = Json { explicitNulls = false }
 
   override fun headerBytes(): ByteArray? = null
@@ -40,20 +35,13 @@ class CloudLoggingEncoder : EncoderBase<ILoggingEvent>() {
       (json.encodeToString(entry(event)) + '\n').encodeToByteArray()
 
   private fun entry(event: ILoggingEvent): CloudLoggingEntry {
-    val context = event.mdcPropertyMap
-    val traceId = context[traceIdKey]
-    val labels = context - traceIdKey
-
     return CloudLoggingEntry(
         time = event.instant.toString(),
         severity = severity(event.level),
         message = event.formattedMessage,
         logger = event.loggerName,
         stackTrace = event.throwableProxy?.let(ThrowableProxyUtil::asString),
-        trace =
-            if (traceId != null && projectId.isNotEmpty()) "projects/$projectId/traces/$traceId"
-            else null,
-        labels = labels.ifEmpty { null },
+        labels = event.mdcPropertyMap.ifEmpty { null },
     )
   }
 
