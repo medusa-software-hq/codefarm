@@ -4,7 +4,7 @@ plugins {
 }
 
 // The domain and its storage. Only this module knows jOOQ, whose generated code, under
-// build/generated/jooq, stays in the stores
+// build/generated/jooq, stays in the queries
 dependencies {
   implementation(project(":backend:gcp-support"))
   api(libs.hikari)
